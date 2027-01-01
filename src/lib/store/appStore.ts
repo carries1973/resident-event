@@ -2,8 +2,6 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Observance } from '@/lib/types/observance'
 
-export type Theme = 'light' | 'dark'
-
 export interface CalendarUIState {
   year: number
   month: number // 1-12
@@ -13,9 +11,6 @@ export interface CalendarUIState {
 }
 
 interface AppState {
-  // Theme
-  theme: Theme
-
   // Onboarding
   onboardingComplete: boolean
 
@@ -24,6 +19,9 @@ interface AppState {
 
   // Sidebar
   sidebarOpen: boolean
+
+  // Theme
+  theme: 'light' | 'dark'
 
   // Calendar UI
   calendar: CalendarUIState
@@ -36,10 +34,6 @@ interface AppState {
 }
 
 interface AppActions {
-  // Theme
-  setTheme: (theme: Theme) => void
-  toggleTheme: () => void
-
   // Onboarding
   completeOnboarding: () => void
   resetOnboarding: () => void
@@ -50,6 +44,10 @@ interface AppActions {
   // Sidebar
   setSidebarOpen: (open: boolean) => void
   toggleSidebar: () => void
+
+  // Theme
+  toggleTheme: () => void
+  setTheme: (theme: 'light' | 'dark') => void
 
   // Calendar
   setCalendarMonth: (year: number, month: number) => void
@@ -79,10 +77,10 @@ const initialCalendar: CalendarUIState = {
 }
 
 const initialState: AppState = {
-  theme: 'light',
   onboardingComplete: false,
   currentBuildingId: null,
   sidebarOpen: true,
+  theme: 'light',
   calendar: initialCalendar,
   disabledObservanceIds: [],
   customObservances: [],
@@ -92,18 +90,6 @@ export const useAppStore = create<AppState & AppActions>()(
   persist(
     (set) => ({
       ...initialState,
-
-      // Theme
-      setTheme: (theme) => {
-        document.documentElement.classList.toggle('dark', theme === 'dark')
-        set({ theme })
-      },
-      toggleTheme: () =>
-        set((state) => {
-          const next = state.theme === 'light' ? 'dark' : 'light'
-          document.documentElement.classList.toggle('dark', next === 'dark')
-          return { theme: next }
-        }),
 
       // Onboarding
       completeOnboarding: () => set({ onboardingComplete: true }),
@@ -115,6 +101,11 @@ export const useAppStore = create<AppState & AppActions>()(
       // Sidebar
       setSidebarOpen: (open) => set({ sidebarOpen: open }),
       toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+
+      // Theme
+      toggleTheme: () =>
+        set((state) => ({ theme: state.theme === 'light' ? 'dark' : 'light' })),
+      setTheme: (theme) => set({ theme }),
 
       // Calendar
       setCalendarMonth: (year, month) =>
@@ -170,14 +161,18 @@ export const useAppStore = create<AppState & AppActions>()(
     }),
     {
       name: 'rei-app-store',
-      version: 1,
+      version: 2,
+      // Version 2 keeps the same shape as version 1. Without a migrate function,
+      // zustand discards everything saved under the older version, including the
+      // user's custom observances and onboarding status.
+      migrate: (persisted: unknown) => persisted as AppState & AppActions,
       // Exclude calendar year/month from persistence so the calendar always
       // opens on the actual current month rather than a stale persisted value.
       partialize: (state) => ({
-        theme: state.theme,
         onboardingComplete: state.onboardingComplete,
         currentBuildingId: state.currentBuildingId,
         sidebarOpen: state.sidebarOpen,
+        theme: state.theme,
         // Persist filters/building filter but NOT year/month
         calendar: {
           year: new Date().getFullYear(),
@@ -192,9 +187,6 @@ export const useAppStore = create<AppState & AppActions>()(
       onRehydrateStorage: () => {
         return (state?: AppState & AppActions) => {
           if (!state) return
-
-          // Sync theme class on rehydration
-          document.documentElement.classList.toggle('dark', state.theme === 'dark')
 
           // Always reset calendar to current month on load, regardless of
           // what was persisted. This prevents stale month/year from localStorage.

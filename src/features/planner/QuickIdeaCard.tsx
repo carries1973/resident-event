@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { CalendarPlus, Wand2, X, MapPin, Check } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -16,25 +15,19 @@ interface QuickIdeaCardProps {
 
 export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }: QuickIdeaCardProps) {
   const createEvent = useEventStore((s) => s.createEvent)
-  const events = useEventStore((s) => s.events)
 
-  // Initialise from store so resuming a session doesn't re-show the Save button
-  // for ideas that were already saved in a previous page load.
-  const alreadySaved = events.some(
-    (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
+  // Derive saved state reactively from the store — this ensures that saving
+  // from one instance of this card (e.g. in live results) immediately reflects
+  // as "Saved" in any other instance of the same idea (e.g. in a resumed session
+  // panel), preventing visual confusion and duplicate save attempts.
+  const saved = useEventStore((s) =>
+    s.events.some(
+      (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
+    ),
   )
-  const [saved, setSaved] = useState(alreadySaved)
 
   const handleSaveAsDraft = () => {
     if (saved) return
-    // Guard against double-save (e.g. rapid double-click)
-    const duplicate = events.some(
-      (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
-    )
-    if (duplicate) {
-      setSaved(true)
-      return
-    }
     createEvent({
       name: idea.name,
       buildingId: building.id,
@@ -44,7 +37,6 @@ export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }:
       source: 'brainstorm',
       aiGenerated: true,
     })
-    setSaved(true)
   }
 
   const handleExpandToFullPlan = () => {
@@ -81,43 +73,47 @@ export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }:
         </div>
 
         {/* Actions */}
-        <div className="flex items-center gap-2 pt-1 border-t border-border-default mt-auto">
-          {saved ? (
-            <span className="inline-flex items-center gap-1.5 text-sm text-green-600 font-medium">
-              <Check className="h-4 w-4" />
-              Saved to Events
-            </span>
-          ) : (
+        <div className="pt-1 border-t border-border-default mt-auto">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {saved ? (
+                <span className="inline-flex items-center gap-1.5 text-sm text-green-600 font-medium">
+                  <Check className="h-4 w-4" />
+                  Saved to Events
+                </span>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 border-primary text-primary hover:bg-primary/10"
+                  onClick={handleSaveAsDraft}
+                  title="Save this idea as a draft event — add dates and details later in Events"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  Save to Events
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="default"
+                className="gap-1.5"
+                onClick={handleExpandToFullPlan}
+                title="Use this as the starting point for a full AI-generated event plan with dates, budget, and logistics"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                Build Full Plan
+              </Button>
+            </div>
             <Button
               size="sm"
-              variant="outline"
-              className="gap-1.5 border-primary text-primary hover:bg-primary/10"
-              onClick={handleSaveAsDraft}
-              title="Save this idea as a draft event — add dates and details later in Events"
+              variant="ghost"
+              onClick={onDismiss}
+              className="shrink-0 text-text-muted hover:text-danger h-7 w-7 p-0"
+              aria-label="Dismiss idea"
             >
-              <CalendarPlus className="h-3.5 w-3.5" />
-              Save to Events
+              <X className="h-3.5 w-3.5" />
             </Button>
-          )}
-          <Button
-            size="sm"
-            variant="default"
-            className="gap-1.5"
-            onClick={handleExpandToFullPlan}
-            title="Use this as the starting point for a full AI-generated event plan with dates, budget, and logistics"
-          >
-            <Wand2 className="h-3.5 w-3.5" />
-            Build Full Plan
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onDismiss}
-            className="ml-auto text-text-muted hover:text-danger"
-            aria-label="Dismiss idea"
-          >
-            <X className="h-3.5 w-3.5" />
-          </Button>
+          </div>
         </div>
       </CardContent>
     </Card>

@@ -58,7 +58,8 @@ export function EventBudgetTab({ event }: EventBudgetTabProps) {
   const [newActual, setNewActual] = useState('')
   const [newCat, setNewCat] = useState<BudgetLineItem['category']>('other')
 
-  const totalEstimated = items.reduce((s, i) => s + i.estimated, 0)
+  const itemsEstimated = items.reduce((s, i) => s + i.estimated, 0)
+  const totalEstimated = items.length > 0 ? itemsEstimated : (event.budgetEstimate?.amount ?? 0)
   const totalActual = items.reduce((s, i) => s + i.actual, 0)
   const diff = totalActual - totalEstimated
   const overBudget = diff > 0
@@ -127,6 +128,13 @@ export function EventBudgetTab({ event }: EventBudgetTabProps) {
           </div>
         </div>
       </div>
+
+      {/* Hint when using event-level estimate (no line items yet) */}
+      {items.length === 0 && (event.budgetEstimate?.amount ?? 0) > 0 && (
+        <p className="text-xs text-text-muted -mt-2">
+          Estimated total from event budget ({event.budgetEstimate?.tier ?? 'moderate'}). Add line items below to break it down.
+        </p>
+      )}
 
       {/* Header + add */}
       <div className="flex items-center justify-between">

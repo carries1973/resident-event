@@ -61,6 +61,7 @@ interface QuickIdeasProps {
 
 export function QuickIdeas({ building, onExpandToFullPlan, personaOverride, eventMonthLabel }: QuickIdeasProps) {
   const [topic, setTopic] = useState('')
+  const [topicTouched, setTopicTouched] = useState(false)
   const [ideas, setIdeas] = useState<AiQuickIdea[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -269,7 +270,7 @@ export function QuickIdeas({ building, onExpandToFullPlan, personaOverride, even
             href={`/buildings/${building.id}/edit`}
             className="text-xs text-text-muted hover:text-accent-primary underline-offset-2 hover:underline ml-1"
           >
-            Edit in building profile
+            Change in building profile
           </a>
         </div>
       )}
@@ -282,17 +283,26 @@ export function QuickIdeas({ building, onExpandToFullPlan, personaOverride, even
         <Textarea
           id="quick-ideas-topic"
           value={topic}
-          onChange={(e) => setTopic(e.target.value)}
+          onChange={(e) => { setTopic(e.target.value); if (topicTouched) setTopicTouched(false) }}
+          onBlur={() => setTopicTouched(true)}
           placeholder="e.g., wellness morning, summer BBQ, rooftop social..."
           className="resize-none"
           rows={2}
           disabled={loading}
         />
+        {topicTouched && !topic.trim() && (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            Please describe the type of event you're thinking about, or use <strong>Surprise Me</strong> below.
+          </p>
+        )}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Button
-              onClick={() => generate()}
-              disabled={loading || !topic.trim()}
+              onClick={() => {
+                if (!topic.trim()) { setTopicTouched(true); return }
+                generate()
+              }}
+              disabled={loading}
             >
               <Sparkles className="h-4 w-4" />
               Generate Ideas
@@ -399,7 +409,7 @@ export function QuickIdeas({ building, onExpandToFullPlan, personaOverride, even
               variant="ghost"
               size="sm"
               onClick={() => generate()}
-              disabled={!topic.trim()}
+              disabled={loading}
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Regenerate

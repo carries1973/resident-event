@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
-import { ThemeToggle } from './ThemeToggle'
 import {
   exportAllData,
   importAllData,
@@ -170,16 +169,6 @@ export function DataBackupPage() {
               </p>
             )}
           </div>
-        </CardContent>
-      </Card>
-
-      {/* ── Theme ───────────────────────────────────────────────────── */}
-      <Card>
-        <CardContent>
-          <h2 className="text-lg font-semibold text-foreground mb-4">
-            Appearance
-          </h2>
-          <ThemeToggle />
         </CardContent>
       </Card>
 
