@@ -282,6 +282,37 @@ export const aiDayOfChecklistSchema = z
 export type AiDayOfChecklist = z.infer<typeof aiDayOfChecklistSchema>
 
 // ---------------------------------------------------------------------------
+// 5. AI Event Form Autofill
+// ---------------------------------------------------------------------------
+// Used by EventFormPage to auto-populate event fields from just an event name
+// and building context.
+
+export const aiEventAutofillSchema = z
+  .object({
+    description: z.string().default(''),
+    whyItWorks: z.string().default(''),
+    category: z.string().default(''),
+    location: z.string().default(''),
+    setupAndSupplies: z.string().default(''),
+    staffing: z.string().default(''),
+    weatherPlan: z.string().default(''),
+    accessibilityNotes: z.string().default(''),
+    budgetEstimate: z
+      .object({
+        tier: z.enum(['low', 'moderate', 'premium']).default('moderate'),
+        amount: z.number().optional(),
+        breakdown: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
+    tags: z.array(z.string()).default([]),
+    measurementPlan: z.string().default(''),
+  })
+  .passthrough()
+
+export type AiEventAutofill = z.infer<typeof aiEventAutofillSchema>
+
+// ---------------------------------------------------------------------------
 // Schema for arrays of generated events / ideas
 // ---------------------------------------------------------------------------
 

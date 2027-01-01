@@ -366,6 +366,24 @@ describe('computeEventStatus', () => {
     expect(computeEventStatus(event)).toBe('needs_closeout')
   })
 
+  it('keeps active status when end time has not passed', () => {
+    const event = createTestEvent({ status: 'active', date: '2026-11-12', endTime: '21:00' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 20 * 60 })).toBe('active')
+  })
+
+  it('shows a future-dated active event as scheduled', () => {
+    const event = createTestEvent({ status: 'active', date: '2026-11-13', endTime: '21:00' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 20 * 60 })).toBe('scheduled')
+  })
+
+  it('uses the time at the building, not the viewer', () => {
+    // 8:30 PM event end in Toronto. A viewer in Calgary at 7:00 PM local is
+    // looking at 9:00 PM Toronto time, so the event has ended.
+    const event = createTestEvent({ status: 'scheduled', date: '2026-11-12', endTime: '20:30' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 21 * 60 })).toBe('needs_closeout')
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 19 * 60 })).toBe('active')
+  })
+
   it('shows active event with future date as scheduled (event has not started yet)', () => {
     // An event manually set to 'active' but with a future date should display
     // as 'scheduled' — it hasn't started yet. This is the correct business logic:

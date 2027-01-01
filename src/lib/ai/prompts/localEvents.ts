@@ -1,4 +1,5 @@
 import type { Building } from '@/lib/types/building'
+import { buildWeekdayReference } from './eventPlanner'
 import { RESIDENT_OPTIONS } from '@/lib/data/residentTypes'
 
 interface LocalEventsPromptParams {
@@ -90,9 +91,13 @@ QUALITY RULES:
 6. Generate 6–10 events spread across the date window (quality over quantity)
 7. Vary the categories: markets, festivals, arts, sports, community events
 8. For each event, write a "whyRelevant" field (1 sentence max) explaining why THIS building's residents would value it
-9. Omit the url field entirely
-10. Keep descriptions concise — 1 sentence maximum
+9. Keep each description to one sentence, followed by the notice in rule 10
+10. You cannot look anything up, so every date is an estimate from past patterns. End every description with: "Estimated from past years. Confirm the date with the organizer before promoting."
+11. Take days of the week from the WEEKDAY REFERENCE below. A Saturday market must be dated on a real Saturday.
+12. Leave out one-off events and anything you are not confident recurs every year
+13. Omit the url field entirely rather than guessing URLs
 
+${buildWeekdayReference(startDate, endDate)}
 Return ONLY valid JSON matching this exact structure:
 {
   "events": [

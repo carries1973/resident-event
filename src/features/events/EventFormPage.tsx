@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { Sparkles, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -26,6 +27,9 @@ import type { RecurrenceType } from '@/lib/types/common'
 import { UnsavedChangesGuard } from '@/components/common/UnsavedChangesGuard'
 import { toast } from 'sonner'
 import { RefreshCw } from 'lucide-react'
+import { generateAI, isAiConfigured } from '@/lib/ai/client'
+import { buildEventAutofillPrompt } from '@/lib/ai/prompts/eventAutofill'
+import { parseAiResponse, aiEventAutofillSchema } from '@/lib/ai/schemas'
 
 /**
  * Generate recurring dates from a start date up to an end date.
@@ -117,6 +121,7 @@ export function EventFormPage() {
   const [isDirty, setIsDirty] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [tagInput, setTagInput] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
 
   // Recurring edit propagation dialog
   const [showRecurringDialog, setShowRecurringDialog] = useState(false)
@@ -175,6 +180,68 @@ export function EventFormPage() {
     if (!val || form.tags.includes(val)) return
     updateField('tags', [...form.tags, val])
     setTagInput('')
+  }
+
+  // ---------------------------------------------------------------------------
+  // AI auto-populate
+  // ---------------------------------------------------------------------------
+
+  const selectedBuilding = buildings.find((b) => b.id === form.buildingId)
+  const canAutofill = form.name.trim().length >= 3 && !!selectedBuilding && isAiConfigured()
+
+  async function handleAutofill() {
+    if (!selectedBuilding || !form.name.trim()) return
+    setAiLoading(true)
+
+    try {
+      const { system, user } = buildEventAutofillPrompt({
+        eventName: form.name.trim(),
+        building: selectedBuilding,
+        date: form.date || undefined,
+        startTime: form.startTime || undefined,
+      })
+
+      const result = await generateAI({
+        systemPrompt: system,
+        userMessage: user,
+        temperature: 0.65,
+        maxTokens: 1024,
+      })
+
+      const parsed = parseAiResponse(result.text, aiEventAutofillSchema)
+
+      if (!parsed.success) {
+        toast.error('AI fill failed — ' + parsed.error)
+        return
+      }
+
+      const ai = parsed.data
+
+      setForm((prev) => ({
+        ...prev,
+        description:       ai.description      || prev.description,
+        whyItWorks:        ai.whyItWorks        || prev.whyItWorks,
+        category:          ai.category          || prev.category,
+        location:          ai.location          || prev.location,
+        setupAndSupplies:  ai.setupAndSupplies  || prev.setupAndSupplies,
+        staffing:          ai.staffing          || prev.staffing,
+        weatherPlan:       ai.weatherPlan       || prev.weatherPlan,
+        accessibilityNotes: ai.accessibilityNotes || prev.accessibilityNotes,
+        measurementPlan:   ai.measurementPlan   || prev.measurementPlan,
+        tags:              ai.tags?.length      ? ai.tags : prev.tags,
+        budgetEstimate:    ai.budgetEstimate    ?? prev.budgetEstimate,
+        aiGenerated:       true,
+        source:            prev.source === 'manual' ? 'ai_planner' : prev.source,
+      }))
+
+      setIsDirty(true)
+      toast.success('Fields filled in — review and adjust as needed.')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Something went wrong.'
+      toast.error('AI fill failed — ' + msg)
+    } finally {
+      setAiLoading(false)
+    }
   }
 
   /**
@@ -384,6 +451,51 @@ export function EventFormPage() {
               </SelectContent>
             </Select>
           </div>
+
+          {/* AI Auto-fill button — shown only in create mode, once name ≥ 3 chars + building selected */}
+          {!isEditing && (
+            <div className={`rounded-lg border p-3.5 transition-colors ${
+              canAutofill
+                ? 'border-primary/20 bg-primary/5'
+                : 'border-border-default bg-surface'
+            }`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-text-primary flex items-center gap-1.5">
+                    <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                    Auto-fill with AI
+                  </p>
+                  <p className="text-xs text-text-muted mt-0.5">
+                    {!form.name.trim() || form.name.trim().length < 3
+                      ? 'Enter an event name (3+ characters) to enable'
+                      : !selectedBuilding
+                        ? 'Select a building to enable'
+                        : 'AI will fill in description, location, logistics, budget, and more.'}
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant={canAutofill ? 'default' : 'outline'}
+                  size="sm"
+                  disabled={!canAutofill || aiLoading}
+                  onClick={handleAutofill}
+                  className="shrink-0"
+                >
+                  {aiLoading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Filling…
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Fill fields
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>

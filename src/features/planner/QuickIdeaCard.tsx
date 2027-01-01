@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { CalendarPlus, Wand2, X, MapPin, Check, Lightbulb, DollarSign } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -16,25 +15,19 @@ interface QuickIdeaCardProps {
 
 export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }: QuickIdeaCardProps) {
   const createEvent = useEventStore((s) => s.createEvent)
-  const events = useEventStore((s) => s.events)
 
-  // Initialise from store so resuming a session doesn't re-show the Save button
-  // for ideas that were already saved in a previous page load.
-  const alreadySaved = events.some(
-    (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
+  // Derive saved state reactively from the store — this ensures that saving
+  // from one instance of this card (e.g. in live results) immediately reflects
+  // as "Saved" in any other instance of the same idea (e.g. in a resumed session
+  // panel), preventing visual confusion and duplicate save attempts.
+  const saved = useEventStore((s) =>
+    s.events.some(
+      (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
+    ),
   )
-  const [saved, setSaved] = useState(alreadySaved)
 
   const handleSaveAsDraft = () => {
     if (saved) return
-    // Guard against double-save (e.g. rapid double-click)
-    const duplicate = events.some(
-      (e) => e.name === idea.name && e.buildingId === building.id && e.source === 'brainstorm',
-    )
-    if (duplicate) {
-      setSaved(true)
-      return
-    }
     createEvent({
       name: idea.name,
       buildingId: building.id,
@@ -44,7 +37,6 @@ export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }:
       source: 'brainstorm',
       aiGenerated: true,
     })
-    setSaved(true)
   }
 
   const handleExpandToFullPlan = () => {

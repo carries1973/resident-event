@@ -8,7 +8,7 @@ import { ErrorState } from '@/components/feedback/ErrorState'
 import { generateAI, AiError } from '@/lib/ai/client'
 import { parseAiResponse, aiMarketingSchema } from '@/lib/ai/schemas'
 import type { AiMarketingOutput } from '@/lib/ai/schemas'
-import { buildMarketingPrompt } from '@/lib/ai/prompts/marketing'
+import { buildMarketingPrompt, type MarketingSection } from '@/lib/ai/prompts/marketing'
 import { useEventStore } from '@/lib/store/eventStore'
 import { useBuildingStore } from '@/lib/store/buildingStore'
 import type { Event, EventMarketing } from '@/lib/types/event'
@@ -101,30 +101,30 @@ export function EventMarketingTab({ event, onGoToPoster }: EventMarketingTabProp
       toast.info(`Regenerating ${sectionLabel}...`)
 
       try {
-        const { system, user } = buildMarketingPrompt(event, building)
-        const augmentedUser = `${user}\n\nIMPORTANT: Regenerate ONLY the "${section}" section. Keep everything else the same. Return the full JSON with all fields.`
+        // Ask for this one section only, giving the existing copy for voice
+        const { system, user } = buildMarketingPrompt(event, building, {
+          onlySection: section as MarketingSection,
+          existing: event.marketing,
+        })
 
         const result = await generateAI({
           systemPrompt: system,
-          userMessage: augmentedUser,
+          userMessage: user,
           maxTokens: 3500,
         })
 
-        const parsed = parseAiResponse<AiMarketingOutput>(
-          result.text,
-          aiMarketingSchema,
-        )
+        const parsed = parseAiResponse(result.text, aiMarketingSchema.partial())
+        const fresh = parsed.success
+          ? (parsed.data as Record<string, unknown>)[section]
+          : undefined
 
-        if (!parsed.success) {
+        if (fresh === undefined || fresh === null) {
           toast.error(`Failed to regenerate ${sectionLabel}.`)
           return
         }
 
-        // Merge only the regenerated section into existing marketing data
-        const merged: EventMarketing = {
-          ...event.marketing,
-          [section]: (parsed.data as Record<string, unknown>)[section],
-        }
+        // Everything else in the campaign is left exactly as it was
+        const merged: EventMarketing = { ...event.marketing, [section]: fresh }
 
         updateEvent(event.id, { marketing: merged })
         toast.success(`${sectionLabel} regenerated`)
@@ -242,14 +242,14 @@ export function EventMarketingTab({ event, onGoToPoster }: EventMarketingTabProp
             marketing?.campaignSequence?.invitation?.body ?? '',
             marketing?.campaignSequence?.reminder?.body ?? '',
           ].join(' ')
-          const hasRsvpLink = /\{RSVP_LINK\}/i.test(allText) || /RSVP link/i.test(allText)
+          const hasRsvpLink = /\{RSVP_LINK\}/i.test(allText) || /RSVP/i.test(allText)
           return hasRsvpLink ? (
             <div className="rounded-lg border border-warning/40 bg-warning-light px-4 py-3 flex items-start gap-3">
               <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
               <div className="text-sm">
                 <p className="font-semibold text-text-primary">RSVP not enabled for this event</p>
                 <p className="text-text-secondary mt-0.5">
-                  The marketing copy includes an RSVP link, but RSVP is currently turned off. Enable RSVP in the Overview tab before sharing this content, or remove the RSVP references.
+                  This copy mentions RSVPs, but RSVP is turned off for this event. Turn RSVP on in the RSVP tab, or use Regenerate All to rewrite the copy as a drop-in event.
                 </p>
               </div>
             </div>

@@ -5,6 +5,8 @@ import type { Event, EventCloseout } from '../types/event'
 import { createDefaultEvent } from '../types/event'
 import type { EventStatus, RSVPEntry } from '../types/common'
 import { canTransitionStatus } from '../utils/validation'
+import { buildingTimeZone, timeToMinutes, zonedNow, type ZonedNow } from '../utils/timezone'
+import { useBuildingStore } from './buildingStore'
 
 /**
  * Compute the real-time display status of an event.
@@ -17,71 +19,35 @@ import { canTransitionStatus } from '../utils/validation'
  *   scheduled → active        when today's date matches the event date
  *   scheduled → needs_closeout when the event date has passed (missed window)
  *   active    → needs_closeout when the event end time has passed
+ *
+ * "Today" and "now" are read in the building's timezone, because an event's
+ * date and time are wall-clock values at the building. Pass `now` to override
+ * (used by tests).
  */
-export function computeEventStatus(event: Event): EventStatus {
+export function computeEventStatus(event: Event, now: ZonedNow = nowAtEvent(event)): EventStatus {
   const { status, date, endTime } = event
+  const end = timeToMinutes(endTime)
+  const endHasPassed = end !== null && now.minutes > end
 
-  // Auto-transition scheduled events based on today's date
   if (status === 'scheduled' && date) {
-    const now = new Date()
-    const todayStart = new Date()
-    todayStart.setHours(0, 0, 0, 0)
-
-    const eventDate = new Date(date + 'T00:00:00')
-
-    if (eventDate.getTime() === todayStart.getTime()) {
-      // Event is today — mark as active (until end time passes)
-      if (endTime) {
-        const [hours, minutes] = endTime.split(':').map(Number)
-        const eventEnd = new Date(date + 'T00:00:00')
-        eventEnd.setHours(hours, minutes, 0, 0)
-        if (now > eventEnd) {
-          return 'needs_closeout'
-        }
-      }
-      return 'active'
-    }
-
-    if (eventDate < todayStart) {
-      // Event date has fully passed — needs closeout
-      return 'needs_closeout'
-    }
+    if (date === now.date) return endHasPassed ? 'needs_closeout' : 'active'
+    if (date < now.date) return 'needs_closeout'
   }
 
-  // Guard active events: if the event date is in the future (or missing) the
-  // status should display as scheduled (prevents a manually-set or stale
-  // 'active' from showing "Happening Now" for a future or dateless event).
+  // Guard active events: a manually-set or stale 'active' must not show as
+  // "Happening Now" for a future or dateless event, or after it has ended.
   if (status === 'active') {
-    // No date set — cannot be "active", show as scheduled
-    if (!date) return 'scheduled'
-
-    const now = new Date()
-    const todayStart = new Date()
-    todayStart.setHours(0, 0, 0, 0)
-    const eventDate = new Date(date + 'T00:00:00')
-
-    if (eventDate > todayStart) {
-      // Event hasn't started yet — display as scheduled
-      return 'scheduled'
-    }
-
-    // Event is today or past — check if end time has passed
-    if (endTime) {
-      const [hours, minutes] = endTime.split(':').map(Number)
-      const eventEnd = new Date(date + 'T00:00:00')
-      eventEnd.setHours(hours, minutes, 0, 0)
-      if (now > eventEnd) {
-        return 'needs_closeout'
-      }
-    }
-
-    // Event is past with no end time — needs closeout
-    if (eventDate < todayStart) {
-      return 'needs_closeout'
-    }
+    if (!date || date > now.date) return 'scheduled'
+    if (date < now.date || endHasPassed) return 'needs_closeout'
   }
 
   return status
+}
+
+/** The current date and time at the event's building. */
+function nowAtEvent(event: Event): ZonedNow {
+  const building = useBuildingStore.getState().buildings.find((b) => b.id === event.buildingId)
+  return zonedNow(buildingTimeZone(building))
 }
 
 interface EventState {

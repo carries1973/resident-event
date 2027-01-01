@@ -1,538 +1,400 @@
-import { useState, useMemo } from 'react'
-import { jsPDF } from 'jspdf'
-import { Download, Image as ImageIcon, CalendarHeart } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { useBuildingStore } from '@/lib/store/buildingStore'
-import { formatDate, formatTime } from '@/lib/utils/dates'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download, FileImage, Loader2, QrCode, RotateCcw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Event } from '@/lib/types/event'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Switch } from '@/components/ui/switch'
+import { useBuildingStore } from '@/lib/store/buildingStore'
+import { useEventStore } from '@/lib/store/eventStore'
+import { formatDate, formatTime } from '@/lib/utils/dates'
+import { cn } from '@/lib/utils'
+import { getObservancesInRange } from '@/lib/utils/observances'
+import { eventRsvpUrl } from '@/lib/utils/marketing'
+import type { Event, EventPosterSettings } from '@/lib/types/event'
+import {
+  POSTER_TEMPLATES,
+  getPosterTemplateById,
+  suggestPosterTemplate,
+  type PosterTemplate,
+} from '@/lib/data/posterTemplates'
+import {
+  POSTER_FORMATS,
+  downloadPosterPdf,
+  downloadPosterPng,
+  renderPoster,
+  type PosterContent,
+  type PosterFormatKey,
+} from '@/lib/poster/engine'
+import { TemplateThumb } from './TemplateThumb'
+
+type TextKey = keyof NonNullable<EventPosterSettings['text']>
+
+const FIELDS: { key: TextKey; label: string; multiline?: boolean; optional?: boolean; hint?: string }[] = [
+  { key: 'name', label: 'Event name' },
+  { key: 'headline', label: 'Headline', optional: true, hint: 'Short line above the event name' },
+  { key: 'dateTime', label: 'Date and time' },
+  { key: 'location', label: 'Location', optional: true },
+  { key: 'details', label: 'Details', multiline: true, optional: true, hint: 'Up to four lines. Left off the square size.' },
+  { key: 'cta', label: 'Call to action' },
+]
+
+const FORMAT_ORDER: PosterFormatKey[] = ['poster', 'square', 'story', 'email', 'screen']
 
 interface EventPosterTabProps {
   event: Event
 }
 
-const POSTER_W = 1080
-const POSTER_H = 1400
+function defaultDateTime(event: Event): string {
+  const parts: string[] = []
+  if (event.date) parts.push(formatDate(event.date))
+  if (event.startTime) {
+    const start = formatTime(event.startTime)
+    parts.push(event.endTime ? `${start} – ${formatTime(event.endTime)}` : start)
+  }
+  return parts.join('  ·  ')
+}
 
 /**
- * Poster tab — renders a canvas-based poster using the building brand colour
- * and exports as PNG or print-ready PDF.
- *
- * Uses the native Canvas 2D API (no html2canvas) to avoid the oklch colour
- * parsing crash that html2canvas throws on Tailwind v4 / shadcn colour tokens.
+ * Poster tab: pick a template, adjust the text, and download every size.
+ * All rendering goes through the shared poster engine, and choices are saved
+ * on the event.
  */
 export function EventPosterTab({ event }: EventPosterTabProps) {
   const building = useBuildingStore((s) => s.getBuildingById(event.buildingId))
-  const brandColor = building?.brandColor ?? '#3B7BF4'
+  const updateEvent = useEventStore((s) => s.updateEvent)
 
-  const [ctaOverride, setCtaOverride] = useState<string>('')
-  const [exporting, setExporting] = useState(false)
-  const [showObservance, setShowObservance] = useState(true)
-  const [editingCta, setEditingCta] = useState(false)
+  const [format, setFormat] = useState<PosterFormatKey>('poster')
+  const [rendering, setRendering] = useState(true)
+  const [busy, setBusy] = useState<'pdf' | 'png' | null>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
 
-  const nearbyObservance = useMemo(() => {
-    if (!event.date) return null
-    const d = new Date(event.date + 'T00:00:00')
-    const month = d.getMonth() + 1
-    const day = d.getDate()
-    return DEFAULT_OBSERVANCES.find((obs) => {
-      if (!obs.enabled) return false
-      if (obs.type === 'theme') return false
-      if (obs.month !== month) return false
-      if (obs.day === undefined) return false
-      return obs.day === day
-    }) ?? null
-  }, [event.date])
+  const settings = event.poster
+  const suggested = useMemo(
+    () => suggestPosterTemplate(event),
+    // Only the fields used for matching
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [event.name, event.category, event.description, event.tags],
+  )
+  const template: PosterTemplate =
+    (settings?.templateId && getPosterTemplateById(settings.templateId)) || suggested
 
-  function formatPosterDateTime(ev: Event): string {
-    const parts: string[] = []
-    if (ev.date) parts.push(formatDate(ev.date))
-    if (ev.startTime) {
-      const time = formatTime(ev.startTime)
-      if (ev.endTime) {
-        parts.push(`${time} – ${formatTime(ev.endTime)}`)
-      } else {
-        parts.push(time)
-      }
-    }
-    return parts.join(' | ')
+  // An observance on the event's date fills the headline until marketing copy exists
+  const observanceLabel = useMemo(() => {
+    if (!event.date) return ''
+    const match = getObservancesInRange(event.date, event.date, { province: building?.province }).find(
+      (o) => o.type !== 'theme' && o.date,
+    )
+    return match?.name ?? ''
+  }, [event.date, building?.province])
+
+  const defaults: Record<TextKey, string> = useMemo(
+    () => ({
+      name: event.name,
+      headline: event.marketing?.posterCopy?.hook ?? observanceLabel,
+      dateTime: defaultDateTime(event),
+      location: event.location ?? '',
+      details: event.marketing?.posterCopy?.supportingText ?? event.description ?? '',
+      cta: event.marketing?.posterCopy?.cta ?? 'Join Us',
+    }),
+    [event, observanceLabel],
+  )
+
+  const value = (key: TextKey): string => settings?.text?.[key] ?? defaults[key]
+
+  // Off by default: events are stored only in the manager's browser, so a
+  // resident who scans the code would see "Event not found".
+  const showQr = settings?.showQr ?? false
+  const showLogo = settings?.showLogo ?? true
+  const rsvpUrl = eventRsvpUrl(event) ?? ''
+
+  const content: PosterContent = {
+    name: value('name') || event.name,
+    headline: value('headline'),
+    dateTime: value('dateTime'),
+    location: value('location'),
+    details: value('details'),
+    cta: value('cta'),
+    buildingName: building?.name,
+    brandColor: building?.brandColor ?? '#8F1D23',
+    logoDataUrl: showLogo ? building?.logoUrl : undefined,
+    qrUrl: showQr ? rsvpUrl : '',
+  }
+  const contentKey = JSON.stringify(content)
+
+  /** Latest saved settings, read from the store so quick successive edits never overwrite each other. */
+  function currentPoster(): EventPosterSettings {
+    return useEventStore.getState().events.find((e) => e.id === event.id)?.poster ?? {}
   }
 
-  const displayName = event.name || 'Event Name'
-  const displayDateTime = formatPosterDateTime(event)
-  const displayLocation = event.location || ''
-  const displayCTA = ctaOverride || event.marketing?.posterCopy?.cta || 'Join Us!'
-  const buildingName = building?.name ?? 'Your Building'
+  function savePoster(patch: Partial<EventPosterSettings>) {
+    updateEvent(event.id, { poster: { ...currentPoster(), ...patch } })
+  }
 
-  // ── Canvas rendering ─────────────────────────────────────────────
+  function setText(key: TextKey, next: string) {
+    savePoster({ text: { ...currentPoster().text, [key]: next } })
+  }
 
-  async function buildCanvas(): Promise<HTMLCanvasElement> {
-    const canvas = document.createElement('canvas')
-    canvas.width = POSTER_W
-    canvas.height = POSTER_H
-    const ctx = canvas.getContext('2d')!
+  function resetText(key: TextKey) {
+    const text = { ...currentPoster().text }
+    delete text[key]
+    savePoster({ text })
+  }
 
-    // Background gradient
-    const grad = ctx.createLinearGradient(0, 0, 0, POSTER_H)
-    grad.addColorStop(0, '#ffffff')
-    grad.addColorStop(1, '#f8f9fb')
-    ctx.fillStyle = grad
-    ctx.fillRect(0, 0, POSTER_W, POSTER_H)
-
-    // Brand colour top bar
-    ctx.fillStyle = brandColor
-    ctx.fillRect(0, 0, POSTER_W, 18)
-
-    // Brand colour bottom bar
-    ctx.fillStyle = brandColor
-    ctx.fillRect(0, POSTER_H - 18, POSTER_W, 18)
-
-    // Building logo or initial circle
-    if (building?.logoUrl) {
+  // Re-render the preview shortly after anything changes
+  useEffect(() => {
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      setRendering(true)
       try {
-        const logoImg = await loadImg(building.logoUrl)
-        const logoSize = 160
-        const logoX = (POSTER_W - logoSize) / 2
-        ctx.save()
-        ctx.beginPath()
-        ctx.arc(POSTER_W / 2, 130, logoSize / 2, 0, Math.PI * 2)
-        ctx.clip()
-        ctx.drawImage(logoImg, logoX, 50, logoSize, logoSize)
-        ctx.restore()
-      } catch {
-        drawInitialCircle(ctx, buildingName, brandColor)
+        const canvas = await renderPoster({ template, content: JSON.parse(contentKey), format })
+        if (cancelled || !previewRef.current) return
+        canvas.style.width = '100%'
+        canvas.style.height = 'auto'
+        canvas.style.display = 'block'
+        canvas.setAttribute('role', 'img')
+        canvas.setAttribute('aria-label', `Poster preview for ${event.name}`)
+        previewRef.current.replaceChildren(canvas)
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : 'Could not draw the poster preview.')
+        }
+      } finally {
+        if (!cancelled) setRendering(false)
       }
-    } else {
-      drawInitialCircle(ctx, buildingName, brandColor)
+    }, 180)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
     }
+  }, [template, contentKey, format, event.name])
 
-    // Observance badge (if applicable and toggled on)
-    if (nearbyObservance && showObservance) {
-      ctx.save()
-      ctx.font = '600 34px DM Sans, Inter, system-ui, sans-serif'
-      const badgeText = `${nearbyObservance.emoji} ${nearbyObservance.name}`
-      const badgeW = ctx.measureText(badgeText).width + 60
-      const badgeH = 60
-      const badgeX = (POSTER_W - badgeW) / 2
-      const badgeY = 240
-      ctx.fillStyle = 'rgba(0,0,0,0.06)'
-      roundRect(ctx, badgeX, badgeY, badgeW, badgeH, 30)
-      ctx.fill()
-      ctx.fillStyle = '#444'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      ctx.fillText(badgeText, POSTER_W / 2, badgeY + badgeH / 2)
-      ctx.restore()
-    }
-
-    // Decorative divider
-    ctx.save()
-    ctx.strokeStyle = brandColor
-    ctx.lineWidth = 3
-    ctx.globalAlpha = 0.25
-    ctx.beginPath()
-    ctx.moveTo(120, 330)
-    ctx.lineTo(POSTER_W - 120, 330)
-    ctx.stroke()
-    ctx.restore()
-
-    // Event name — large hero text
-    drawWrappedText(ctx, displayName, {
-      x: POSTER_W / 2,
-      y: 370,
-      maxWidth: 900,
-      fontSize: 88,
-      fontWeight: '800',
-      color: '#1a1d2e',
-      align: 'center',
-      lineHeight: 1.15,
-    })
-
-    // Date/time
-    drawWrappedText(ctx, displayDateTime, {
-      x: POSTER_W / 2,
-      y: 640,
-      maxWidth: 820,
-      fontSize: 44,
-      fontWeight: '600',
-      color: '#444',
-      align: 'center',
-    })
-
-    // Location
-    if (displayLocation) {
-      drawWrappedText(ctx, `📍 ${displayLocation}`, {
-        x: POSTER_W / 2,
-        y: 720,
-        maxWidth: 820,
-        fontSize: 38,
-        fontWeight: '400',
-        color: '#666',
-        align: 'center',
-      })
-    }
-
-    // Description (short)
-    if (event.description) {
-      const shortDesc = event.description.length > 160
-        ? event.description.slice(0, 157) + '…'
-        : event.description
-      drawWrappedText(ctx, shortDesc, {
-        x: POSTER_W / 2,
-        y: 820,
-        maxWidth: 820,
-        fontSize: 32,
-        fontWeight: '400',
-        color: '#888',
-        align: 'center',
-        lineHeight: 1.5,
-      })
-    }
-
-    // CTA pill
-    drawCtaPill(ctx, displayCTA, POSTER_W / 2, 1060, brandColor)
-
-    // Building name footer
-    ctx.save()
-    ctx.font = '400 30px DM Sans, Inter, system-ui, sans-serif'
-    ctx.fillStyle = '#aaa'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'top'
-    ctx.fillText(buildingName, POSTER_W / 2, 1340)
-    ctx.restore()
-
-    return canvas
-  }
-
-  async function handleExportPNG() {
-    setExporting(true)
+  async function handlePdf() {
+    setBusy('pdf')
     try {
-      const canvas = await buildCanvas()
-      canvas.toBlob((blob) => {
-        if (!blob) { toast.error('Failed to generate PNG.'); return }
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${sanitize(event.name)}-Poster.png`
-        a.style.display = 'none'
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        URL.revokeObjectURL(url)
-        toast.success('Poster exported as PNG')
-      }, 'image/png')
+      await downloadPosterPdf({ template, content }, event.name)
+      toast.success('Print PDF downloaded')
     } catch (err) {
-      console.error('[PosterExport] PNG export failed:', err)
-      toast.error('Could not generate poster. Please try again.')
+      toast.error(err instanceof Error ? err.message : 'Could not create the PDF.')
     } finally {
-      setExporting(false)
+      setBusy(null)
     }
   }
 
-  async function handleExportPDF() {
-    setExporting(true)
+  async function handlePng() {
+    setBusy('png')
     try {
-      const canvas = await buildCanvas()
-      const imgData = canvas.toDataURL('image/png')
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'in', format: 'letter' })
-      const pageW = pdf.internal.pageSize.getWidth()
-      const pageH = pdf.internal.pageSize.getHeight()
-      const margin = 0.375
-      const availW = pageW - margin * 2
-      const availH = pageH - margin * 2
-      const aspect = POSTER_W / POSTER_H
-      let iW: number, iH: number
-      if (aspect > availW / availH) {
-        iW = availW; iH = availW / aspect
-      } else {
-        iH = availH; iW = availH * aspect
-      }
-      const xOff = margin + (availW - iW) / 2
-      const yOff = margin + (availH - iH) / 2
-      pdf.addImage(imgData, 'PNG', xOff, yOff, iW, iH)
-      pdf.save(`${sanitize(event.name)}-Poster.pdf`)
-      toast.success('Poster exported as PDF')
+      await downloadPosterPng({ template, content, format }, event.name)
+      toast.success(`${POSTER_FORMATS[format].label} image downloaded`)
     } catch (err) {
-      console.error('[PosterExport] PDF export failed:', err)
-      toast.error('Failed to export PDF. Please try again.')
+      toast.error(err instanceof Error ? err.message : 'Could not create the image.')
     } finally {
-      setExporting(false)
+      setBusy(null)
     }
   }
+
+  const fmt = POSTER_FORMATS[format]
+  const hasEdits = !!settings?.text && Object.keys(settings.text).length > 0
 
   return (
-    <div className="space-y-6">
-      {/* Controls */}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="sm" onClick={handleExportPNG} disabled={exporting}>
-          <ImageIcon className="mr-1.5 h-4 w-4" />
-          Export as PNG
-        </Button>
-        <Button variant="outline" size="sm" onClick={handleExportPDF} disabled={exporting}>
-          <Download className="mr-1.5 h-4 w-4" />
-          Export as PDF
-        </Button>
-        {nearbyObservance && (
-          <button
-            onClick={() => setShowObservance((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              showObservance
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border-default text-text-muted hover:text-text-primary'
-            }`}
-          >
-            <CalendarHeart className="h-3.5 w-3.5" />
-            {nearbyObservance.emoji} {nearbyObservance.name}
-            <span className="ml-1 opacity-60">{showObservance ? '✓' : '+'}</span>
-          </button>
-        )}
-        {exporting && (
-          <span className="text-sm text-text-muted animate-pulse">Generating export…</span>
-        )}
-      </div>
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      {/* ── Preview ── */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Poster size">
+          {FORMAT_ORDER.map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={format === key}
+              onClick={() => setFormat(key)}
+              className={cn(
+                'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                format === key
+                  ? 'border-accent-primary bg-accent-primary/10 text-accent-primary'
+                  : 'border-border-default text-text-muted hover:text-text-primary',
+              )}
+            >
+              {POSTER_FORMATS[key].label}
+            </button>
+          ))}
+        </div>
 
-      <p className="text-sm text-text-muted">
-        Edit the Call-to-Action text below, then export. The exported poster uses your
-        building's brand colour and logo automatically.
-      </p>
-
-      {/* CTA override */}
-      <div className="flex items-center gap-3">
-        <label className="text-sm font-medium text-text-primary whitespace-nowrap">
-          Call-to-Action text
-        </label>
-        {editingCta ? (
-          <input
-            type="text"
-            autoFocus
-            defaultValue={displayCTA}
-            onBlur={(e) => { setCtaOverride(e.target.value); setEditingCta(false) }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { setCtaOverride(e.currentTarget.value); setEditingCta(false) }
-              if (e.key === 'Escape') setEditingCta(false)
-            }}
-            className="flex-1 rounded border border-input bg-background px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/40"
-          />
-        ) : (
-          <button
-            onClick={() => setEditingCta(true)}
-            className="flex-1 rounded border border-dashed border-border-default px-3 py-1.5 text-left text-sm hover:border-primary/50 hover:bg-primary/5 transition-colors"
-          >
-            {displayCTA}
-            <span className="ml-2 text-xs text-text-muted">(click to edit)</span>
-          </button>
-        )}
-      </div>
-
-      {/* Poster preview */}
-      <div className="flex justify-center">
-        <div
-          className="w-full max-w-[380px] rounded-lg shadow-lg overflow-hidden border border-border-default"
-          style={{ aspectRatio: '1080 / 1400' }}
-        >
-          {/* Brand top bar */}
-          <div className="h-2" style={{ backgroundColor: brandColor }} />
-
+        <div className="relative overflow-hidden rounded-xl border border-border-default bg-surface shadow-elevated">
           <div
-            className="flex flex-col items-center justify-between px-5 py-4 bg-white"
-            style={{ height: 'calc(100% - 16px)' }}
-          >
-            {/* Logo */}
-            <div className="flex flex-col items-center gap-3 w-full">
-              {building?.logoUrl ? (
-                <img
-                  src={building.logoUrl}
-                  alt={`${building.name} logo`}
-                  className="h-14 w-auto object-contain rounded"
-                />
-              ) : (
-                <div
-                  className="h-14 w-14 rounded-full flex items-center justify-center text-white font-bold text-xl"
-                  style={{ backgroundColor: brandColor }}
-                >
-                  {building?.name?.charAt(0) ?? 'B'}
-                </div>
-              )}
-
-              {/* Observance badge */}
-              {nearbyObservance && showObservance && (
-                <span className="text-xs text-gray-500 border border-dashed border-gray-300 rounded-full px-2 py-0.5">
-                  {nearbyObservance.emoji} {nearbyObservance.name}
-                </span>
-              )}
-
-              {/* Divider */}
-              <div className="w-full h-px opacity-20" style={{ backgroundColor: brandColor }} />
-
-              {/* Event name */}
-              <p className="text-xl font-extrabold text-center leading-tight" style={{ color: brandColor }}>
-                {displayName}
-              </p>
+            ref={previewRef}
+            style={{ aspectRatio: `${fmt.w} / ${fmt.h}` }}
+            className="w-full"
+          />
+          {rendering && (
+            <div className="absolute right-2 top-2 rounded-full bg-black/55 p-1.5 text-white">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             </div>
+          )}
+        </div>
 
-            {/* Details */}
-            <div className="flex flex-col items-center gap-1.5 w-full text-center">
-              <p className="text-xs font-semibold text-gray-700">{displayDateTime}</p>
-              {displayLocation && (
-                <p className="text-xs text-gray-500">📍 {displayLocation}</p>
-              )}
-              {event.description && (
-                <p className="text-[10px] text-gray-400 line-clamp-2 max-w-[260px] mt-1">
-                  {event.description}
-                </p>
-              )}
-            </div>
+        <p className="text-xs text-text-muted">
+          {fmt.hint} · {fmt.w} × {fmt.h}
+        </p>
 
-            {/* CTA + QR + footer */}
-            <div className="flex flex-col items-center gap-2 w-full">
-              <span
-                className="rounded-full px-4 py-1.5 text-sm font-bold text-white"
-                style={{ backgroundColor: brandColor }}
-              >
-                {displayCTA}
-              </span>
-              <p className="text-[10px] text-gray-400">{buildingName}</p>
-            </div>
-          </div>
-
-          {/* Brand bottom bar */}
-          <div className="h-2" style={{ backgroundColor: brandColor }} />
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={handlePdf} disabled={busy !== null}>
+            {busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Print PDF (letter)
+          </Button>
+          <Button size="sm" variant="outline" onClick={handlePng} disabled={busy !== null}>
+            {busy === 'png' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}
+            Download {fmt.label.toLowerCase()} PNG
+          </Button>
         </div>
       </div>
 
-      <p className="text-xs text-text-muted text-center">
-        Preview is approximate. The exported PNG/PDF renders at full 1080×1400px resolution.
-      </p>
+      {/* ── Controls ── */}
+      <div className="space-y-6">
+        {/* Template */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-text-primary">Template</h3>
+            {settings?.templateId && settings.templateId !== suggested.id && (
+              <button
+                type="button"
+                onClick={() => savePoster({ templateId: undefined })}
+                className="flex items-center gap-1 text-xs text-accent-primary hover:underline"
+              >
+                <Sparkles className="h-3 w-3" />
+                Use suggested ({suggested.name})
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 xl:grid-cols-6">
+            {POSTER_TEMPLATES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => savePoster({ templateId: t.id })}
+                aria-pressed={t.id === template.id}
+                title={t.description}
+                className={cn(
+                  'group overflow-hidden rounded-lg border text-left transition-all',
+                  t.id === template.id
+                    ? 'border-accent-primary ring-2 ring-accent-primary/40'
+                    : 'border-border-default hover:border-accent-primary/50',
+                )}
+              >
+                <TemplateThumb template={t} brandColor={content.brandColor} />
+                <span className="block truncate px-1.5 py-1 text-[11px] font-medium text-text-secondary">
+                  {t.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Text */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-text-primary">Poster text</h3>
+            {hasEdits && (
+              <button
+                type="button"
+                onClick={() => savePoster({ text: {} })}
+                className="flex items-center gap-1 text-xs text-text-muted hover:text-text-primary"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset all text
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-text-muted">
+            Text shrinks to fit the template. Changes here are saved with the poster and do not
+            change the event itself.
+          </p>
+
+          <div className="space-y-3">
+            {FIELDS.map((field) => {
+              const id = `poster-${field.key}`
+              const edited = settings?.text?.[field.key] !== undefined
+              return (
+                <div key={field.key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor={id} className="text-xs font-medium text-text-secondary">
+                      {field.label}
+                      {field.optional && <span className="ml-1 font-normal text-text-muted">(optional)</span>}
+                    </label>
+                    {edited && (
+                      <button
+                        type="button"
+                        onClick={() => resetText(field.key)}
+                        className="text-[11px] text-text-muted underline underline-offset-2 hover:text-text-primary"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  {field.multiline ? (
+                    <Textarea
+                      id={id}
+                      rows={3}
+                      value={value(field.key)}
+                      onChange={(e) => setText(field.key, e.target.value)}
+                    />
+                  ) : (
+                    <Input
+                      id={id}
+                      value={value(field.key)}
+                      onChange={(e) => setText(field.key, e.target.value)}
+                    />
+                  )}
+                  {field.hint && <p className="text-[11px] text-text-muted">{field.hint}</p>}
+                </div>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* Options */}
+        <section className="space-y-3 rounded-xl border border-border-default bg-surface p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                <QrCode className="h-4 w-4" />
+                RSVP QR code
+              </p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                {event.rsvpEnabled
+                  ? 'Not ready for residents yet: events are saved only in this browser, so the code will not open on other phones.'
+                  : 'Turn on RSVP for this event to add a scannable code.'}
+              </p>
+            </div>
+            {event.rsvpEnabled ? (
+              <Switch
+                checked={showQr}
+                onCheckedChange={(checked) => savePoster({ showQr: checked })}
+                aria-label="Show RSVP QR code"
+              />
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => updateEvent(event.id, { rsvpEnabled: true })}
+              >
+                Turn on RSVP
+              </Button>
+            )}
+          </div>
+
+          {building?.logoUrl && (
+            <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
+              <p className="text-sm font-medium text-text-primary">Building logo</p>
+              <Switch
+                checked={showLogo}
+                onCheckedChange={(checked) => savePoster({ showLogo: checked })}
+                aria-label="Show building logo"
+              />
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }
-
-// ── Canvas helpers ────────────────────────────────────────────────────────────
-
-function sanitize(name: string): string {
-  return name.replace(/[^a-zA-Z0-9\s-]/g, '').replace(/\s+/g, '-')
-}
-
-function loadImg(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new window.Image()
-    img.crossOrigin = 'anonymous'
-    img.onload = () => resolve(img)
-    img.onerror = reject
-    img.src = src
-  })
-}
-
-function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number, r: number,
-) {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.lineTo(x + w - r, y)
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r)
-  ctx.lineTo(x + w, y + h - r)
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
-  ctx.lineTo(x + r, y + h)
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r)
-  ctx.lineTo(x, y + r)
-  ctx.quadraticCurveTo(x, y, x + r, y)
-  ctx.closePath()
-}
-
-function drawInitialCircle(
-  ctx: CanvasRenderingContext2D,
-  name: string,
-  color: string,
-) {
-  const cx = POSTER_W / 2
-  const cy = 130
-  const r = 80
-  ctx.save()
-  ctx.fillStyle = color
-  ctx.beginPath()
-  ctx.arc(cx, cy, r, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#fff'
-  ctx.font = '700 72px DM Sans, Inter, system-ui, sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(name.charAt(0).toUpperCase(), cx, cy + 4)
-  ctx.restore()
-}
-
-interface TextOpts {
-  x: number
-  y: number
-  maxWidth: number
-  fontSize: number
-  fontWeight: string
-  color: string
-  align: CanvasTextAlign
-  lineHeight?: number
-}
-
-function drawWrappedText(ctx: CanvasRenderingContext2D, text: string, opts: TextOpts) {
-  if (!text) return
-  ctx.save()
-  ctx.font = `${opts.fontWeight} ${opts.fontSize}px DM Sans, Inter, system-ui, sans-serif`
-  ctx.fillStyle = opts.color
-  ctx.textAlign = opts.align
-  ctx.textBaseline = 'top'
-
-  const lineH = opts.fontSize * (opts.lineHeight ?? 1.25)
-  const words = text.split(' ')
-  const lines: string[] = []
-  let current = ''
-
-  for (const word of words) {
-    const test = current ? `${current} ${word}` : word
-    if (ctx.measureText(test).width <= opts.maxWidth) {
-      current = test
-    } else {
-      if (current) lines.push(current)
-      current = word
-    }
-  }
-  if (current) lines.push(current)
-
-  const displayLines = lines.slice(0, 3)
-  let y = opts.y
-  for (const line of displayLines) {
-    ctx.fillText(line, opts.x, y, opts.maxWidth)
-    y += lineH
-  }
-  ctx.restore()
-}
-
-function drawCtaPill(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  cx: number,
-  y: number,
-  brandColor: string,
-) {
-  ctx.save()
-  const fontSize = 52
-  ctx.font = `700 ${fontSize}px DM Sans, Inter, system-ui, sans-serif`
-  const textW = Math.min(ctx.measureText(text).width, 700 - 48)
-  const pillW = textW + 96
-  const pillH = fontSize + 36
-  const pillX = cx - pillW / 2
-  const r = pillH / 2
-
-  ctx.fillStyle = brandColor
-  roundRect(ctx, pillX, y, pillW, pillH, r)
-  ctx.fill()
-
-  ctx.fillStyle = '#fff'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.shadowColor = 'rgba(0,0,0,0.15)'
-  ctx.shadowBlur = 4
-  ctx.fillText(text, cx, y + pillH / 2, 700 - 48)
-  ctx.restore()
-}
-
-

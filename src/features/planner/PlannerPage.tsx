@@ -15,7 +15,7 @@ import { generateAI } from '@/lib/ai/client'
 import { parseAiResponse, aiPlannerResponseSchema, aiGeneratedEventsArraySchema } from '@/lib/ai/schemas'
 import type { AiPlannerResponse } from '@/lib/ai/schemas'
 import { buildEventPlannerPrompt } from '@/lib/ai/prompts/eventPlanner'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { getObservancesInRange } from '@/lib/utils/observances'
 import { QuickIdeas } from './QuickIdeas'
 import type { AiQuickIdea } from '@/lib/ai/schemas'
 import { usePlannerState } from './usePlannerState'
@@ -75,15 +75,10 @@ export function PlannerPage() {
     planDispatch({ type: 'START_GENERATION' })
 
     try {
-      // Filter observances to the selected date range
-      const startMonth = parseInt(planState.startDate.slice(5, 7), 10)
-      const endMonth = parseInt(planState.endDate.slice(5, 7), 10)
-      const relevantObservances = DEFAULT_OBSERVANCES.filter((o) => {
-        if (startMonth <= endMonth) {
-          return o.month >= startMonth && o.month <= endMonth
-        }
-        // Wraps around year (e.g., Nov → Feb)
-        return o.month >= startMonth || o.month <= endMonth
+      // Observances that fall inside the selected dates, with their real dates
+      // for that year and only those observed in the building's province
+      const relevantObservances = getObservancesInRange(planState.startDate, planState.endDate, {
+        province: selectedBuilding.province,
       })
 
       const systemPrompt = buildEventPlannerPrompt({

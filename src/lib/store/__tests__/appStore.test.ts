@@ -280,3 +280,28 @@ describe('resetAll', () => {
     expect(useAppStore.getState().disabledObservanceIds).toHaveLength(0)
   })
 })
+
+describe('saved settings', () => {
+  it('keeps settings saved by version 1 of the store', async () => {
+    const custom = makeObservance({ name: 'Building Anniversary' })
+    localStorage.setItem(
+      'rei-app-store',
+      JSON.stringify({
+        version: 1,
+        state: {
+          onboardingComplete: true,
+          currentBuildingId: 'building-1',
+          customObservances: [custom],
+          disabledObservanceIds: ['halloween'],
+          calendar: { year: 2026, month: 1, statusFilters: [], buildingFilter: null, observanceTypeFilters: [] },
+        },
+      }),
+    )
+    await useAppStore.persist.rehydrate()
+    const state = useAppStore.getState()
+    expect(state.onboardingComplete).toBe(true)
+    expect(state.currentBuildingId).toBe('building-1')
+    expect(state.customObservances).toEqual([custom])
+    expect(state.disabledObservanceIds).toEqual(['halloween'])
+  })
+})

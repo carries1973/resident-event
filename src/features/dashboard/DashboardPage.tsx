@@ -81,18 +81,32 @@ export function DashboardPage() {
     const sessions = loadQuickIdeasSessions()
     if (sessions.length > 0) {
       const s = sessions[0]
-      // Normalize legacy "surprise me" topic stored before the naming fix
-      const displayTopic =
-        s.topic.toLowerCase() === 'surprise me' ? 'Surprise Mix' : s.topic
-      // Use the top idea names as context instead of the raw session topic
-      const ideaNames = s.ideas.slice(0, 2).map((i) => i.name).join(', ')
-      const contextLabel = ideaNames
-        ? `ideas including "${ideaNames}"`
-        : `"${displayTopic}" ideas`
-      return {
-        label: `You have ${s.ideas.length} unsaved ${contextLabel} from your Quick Ideas session.`,
-        cta: 'Go to Planner',
-        action: () => navigate('/planner'),
+
+      // Determine how many ideas from this session have NOT yet been saved to events.
+      // An idea is considered saved when there's a matching event with source='brainstorm'
+      // and the same name for any building (buildings may differ session vs. current).
+      const savedNames = new Set(
+        events
+          .filter((e) => e.source === 'brainstorm')
+          .map((e) => e.name),
+      )
+      const unsavedIdeas = s.ideas.filter((idea) => !savedNames.has(idea.name))
+
+      // If all ideas in this session are already saved, skip the nudge
+      if (unsavedIdeas.length > 0) {
+        // Normalize legacy "surprise me" topic stored before the naming fix
+        const displayTopic =
+          s.topic.toLowerCase() === 'surprise me' ? 'Surprise Mix' : s.topic
+        // Use the top unsaved idea names as context
+        const ideaNames = unsavedIdeas.slice(0, 2).map((i) => i.name).join(', ')
+        const contextLabel = ideaNames
+          ? `ideas including "${ideaNames}"`
+          : `"${displayTopic}" ideas`
+        return {
+          label: `You have ${unsavedIdeas.length} unsaved ${contextLabel} from your Quick Ideas session.`,
+          cta: 'Go to Planner',
+          action: () => navigate('/planner'),
+        }
       }
     }
     const drafts = events.filter((e) => computeEventStatus(e) === 'draft')

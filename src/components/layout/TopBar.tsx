@@ -1,34 +1,19 @@
-import { Search, Menu, Sun, Moon } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useAppStore } from '@/lib/store/appStore'
 import { BuildingSelector } from './BuildingSelector'
 import { NotificationBell } from './NotificationBell'
 
 interface TopBarProps {
   onSearchOpen?: () => void
-  onMobileMenuOpen?: () => void
 }
 
 /**
- * Top bar — building selector, search trigger, notifications, theme toggle.
+ * Top bar — building selector, search trigger, notifications.
+ * Mobile navigation is handled by the bottom tab bar (MobileNav).
  */
-export function TopBar({ onSearchOpen, onMobileMenuOpen }: TopBarProps) {
-  const theme = useAppStore((s) => s.theme)
-  const toggleTheme = useAppStore((s) => s.toggleTheme)
-
+export function TopBar({ onSearchOpen }: TopBarProps) {
   return (
     <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-border-default bg-surface px-4">
-      {/* Mobile menu button */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="lg:hidden"
-        onClick={onMobileMenuOpen}
-        aria-label="Open menu"
-      >
-        <Menu className="h-5 w-5" />
-      </Button>
-
       {/* Building selector */}
       <BuildingSelector />
 
@@ -62,21 +47,6 @@ export function TopBar({ onSearchOpen, onMobileMenuOpen }: TopBarProps) {
 
       {/* Notification bell */}
       <NotificationBell />
-
-      {/* Theme toggle */}
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={toggleTheme}
-        aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
-        className="text-text-primary hover:text-text-primary"
-      >
-        {theme === 'light' ? (
-          <Moon className="h-5 w-5" />
-        ) : (
-          <Sun className="h-5 w-5" />
-        )}
-      </Button>
     </header>
   )
 }

@@ -7,6 +7,8 @@ export interface Building {
   postalCode: string               // Canadian postal code (e.g., "T2P 1J9")
   city: string
   province: string                 // Canadian province code (e.g., "AB")
+  /** IANA timezone, e.g. "America/Edmonton". When unset, the province's main timezone is used. */
+  timezone?: string
   propertyType: PropertyType
   unitCount?: number
   primaryUse: PrimaryUse

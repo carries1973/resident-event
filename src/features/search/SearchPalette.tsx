@@ -13,8 +13,8 @@ import {
 } from '@/components/ui/command'
 import { useBuildingStore } from '@/lib/store/buildingStore'
 import { useEventStore } from '@/lib/store/eventStore'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
-import { formatDate } from '@/lib/utils/dates'
+import { getObservancesForYear } from '@/lib/utils/observances'
+import { formatDate, getMonthName, getShortMonthName } from '@/lib/utils/dates'
 import type { Observance } from '@/lib/types/observance'
 
 const MAX_RESULTS_PER_GROUP = 5
@@ -59,10 +59,12 @@ export function SearchPalette({ open, onOpenChange }: SearchPaletteProps) {
   }, [events, query])
 
   const filteredObservances: Observance[] = useMemo(() => {
-    if (!query.trim()) return DEFAULT_OBSERVANCES.slice(0, MAX_RESULTS_PER_GROUP)
+    // Dates shown are for the current year
+    const thisYear = getObservancesForYear(new Date().getFullYear())
+    if (!query.trim()) return thisYear.slice(0, MAX_RESULTS_PER_GROUP)
 
     const lowerQuery = query.toLowerCase().trim()
-    return DEFAULT_OBSERVANCES.filter((observance) =>
+    return thisYear.filter((observance) =>
       observance.name.toLowerCase().includes(lowerQuery),
     ).slice(0, MAX_RESULTS_PER_GROUP)
   }, [query])
@@ -169,8 +171,8 @@ export function SearchPalette({ open, onOpenChange }: SearchPaletteProps) {
                   <span className="truncate text-xs text-muted-foreground">
                     {observance.type.charAt(0).toUpperCase() + observance.type.slice(1)}
                     {observance.day
-                      ? ` \u00B7 ${observance.day}/${observance.month}`
-                      : ` \u00B7 Month ${observance.month}`}
+                      ? ` \u00B7 ${getShortMonthName(observance.month)} ${observance.day}`
+                      : ` \u00B7 ${getMonthName(observance.month)}`}
                   </span>
                 </div>
               </CommandItem>

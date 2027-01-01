@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* The app is light only. Keep `dark:` utilities tied to a .dark class that is never
+   set; without this line Tailwind applies them whenever the device is in dark mode. */
 @custom-variant dark (&:is(.dark *));
 
 /* ============================================================
@@ -51,40 +53,6 @@
   --sidebar-width: 256px;
   --sidebar-collapsed-width: 64px;
   --topbar-height: 56px;
-}
-
-/* ============================================================
-   Dark Theme Overrides (custom tokens only)
-   ============================================================ */
-.dark {
-  --color-page: #0F1117;
-  --color-surface: #1A1D2E;
-  --color-surface-hover: #232738;
-
-  --color-text-primary: #E8EAF0;
-  --color-text-secondary: #B0B5C8;
-  --color-text-muted: #8891AD;
-  --color-text-inverse: #1A1D2E;
-
-  --color-accent-primary: #4F8CFF;
-  --color-accent-primary-hover: #3B7BF4;
-
-  --color-brand: #C0464D;
-  --color-brand-hover: #D4666C;
-  --color-brand-light: #2D1214;
-  --color-success: #34D399;
-  --color-success-light: #0D2818;
-  --color-warning: #FBBF24;
-  --color-warning-light: #2D2006;
-  --color-danger: #F87171;
-  --color-danger-light: #2D0F0F;
-
-  --color-border-default: #2A2E3F;
-  --color-border-subtle: #1F2233;
-
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-elevated: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-overlay: 0 8px 30px rgba(0, 0, 0, 0.5);
 }
 
 /* ============================================================
@@ -151,7 +119,7 @@
   --destructive: oklch(0.577 0.245 27.325);
   --border: oklch(0.91 0.005 270);          /* #E2E5EB approx */
   --input: oklch(0.91 0.005 270);
-  --ring: oklch(0.38 0.14 25);              /* Match primary maroon */
+  --ring: oklch(0.56 0.2 264);              /* Blue accent — maroon is for buttons, not focus rings */
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
