@@ -1,4 +1,4 @@
-import { CalendarPlus, Wand2, X, MapPin, Check } from 'lucide-react'
+import { CalendarPlus, Wand2, X, MapPin, Check, Lightbulb, DollarSign } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -58,6 +58,14 @@ export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }:
           {idea.description}
         </p>
 
+        {/* Why it works */}
+        {idea.whyItWorks && (
+          <div className="flex items-start gap-1.5 text-xs text-text-muted bg-surface-hover rounded-md px-2.5 py-1.5">
+            <Lightbulb className="h-3 w-3 text-amber-500 shrink-0 mt-0.5" />
+            <span>{idea.whyItWorks}</span>
+          </div>
+        )}
+
         {/* Meta */}
         <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
           {idea.suggestedLocation && (
@@ -69,46 +77,50 @@ export function QuickIdeaCard({ idea, building, onDismiss, onExpandToFullPlan }:
           {idea.category && (
             <Badge variant="outline">{idea.category}</Badge>
           )}
+          {idea.estimatedBudget && (
+            <Badge variant="outline" className="gap-1 text-emerald-700 border-emerald-200 bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:bg-emerald-950/30">
+              <DollarSign className="h-3 w-3" />
+              {idea.estimatedBudget}
+            </Badge>
+          )}
           <span className="text-text-muted italic">Date & time added after saving</span>
         </div>
 
         {/* Actions */}
-        <div className="pt-1 border-t border-border-default mt-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              {saved ? (
-                <span className="inline-flex items-center gap-1.5 text-sm text-green-600 font-medium">
-                  <Check className="h-4 w-4" />
-                  Saved to Events
-                </span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 border-primary text-primary hover:bg-primary/10"
-                  onClick={handleSaveAsDraft}
-                  title="Save this idea as a draft event — add dates and details later in Events"
-                >
-                  <CalendarPlus className="h-3.5 w-3.5" />
-                  Save to Events
-                </Button>
-              )}
+        <div className="pt-1 border-t border-border-default mt-auto space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {saved ? (
+              <span className="inline-flex items-center gap-1.5 text-sm text-green-600 font-medium">
+                <Check className="h-4 w-4" />
+                Saved to Events
+              </span>
+            ) : (
               <Button
                 size="sm"
-                variant="default"
-                className="gap-1.5"
-                onClick={handleExpandToFullPlan}
-                title="Use this as the starting point for a full AI-generated event plan with dates, budget, and logistics"
+                variant="outline"
+                className="gap-1.5 border-primary text-primary hover:bg-primary/10 flex-1 min-w-0"
+                onClick={handleSaveAsDraft}
+                title="Save this idea as a draft event — add dates and details later in Events"
               >
-                <Wand2 className="h-3.5 w-3.5" />
-                Build Full Plan
+                <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Save to Events</span>
               </Button>
-            </div>
+            )}
+            <Button
+              size="sm"
+              variant="default"
+              className="gap-1.5 flex-1 min-w-0"
+              onClick={handleExpandToFullPlan}
+              title="Use this as the starting point for a full AI-generated event plan with dates, budget, and logistics"
+            >
+              <Wand2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Build Full Plan</span>
+            </Button>
             <Button
               size="sm"
               variant="ghost"
               onClick={onDismiss}
-              className="shrink-0 text-text-muted hover:text-danger h-7 w-7 p-0"
+              className="text-text-muted hover:text-danger shrink-0"
               aria-label="Dismiss idea"
             >
               <X className="h-3.5 w-3.5" />

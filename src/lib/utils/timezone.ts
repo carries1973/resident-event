@@ -36,6 +36,20 @@ export function buildingTimeZone(
   return building.timezone || PROVINCE_TIMEZONES[building.province?.toUpperCase() ?? '']
 }
 
+/**
+ * Zones that stopped changing their clocks in 2026 and stay on daylight time.
+ * A device that has not had a timezone update would still fall back an hour in
+ * winter, so their fixed offset is used from November 1, 2026 onward.
+ * (In "Etc/GMT+6" the sign is reversed by convention: it means UTC-6.)
+ */
+const FIXED_SINCE = Date.UTC(2026, 10, 1)
+const FIXED_ZONES: Record<string, string> = {
+  'America/Vancouver': 'Etc/GMT+7',
+  'America/Edmonton': 'Etc/GMT+6',
+  'America/Yellowknife': 'Etc/GMT+6',
+  'America/Winnipeg': 'Etc/GMT+5',
+}
+
 export interface ZonedNow {
   /** YYYY-MM-DD */
   date: string
@@ -50,7 +64,7 @@ export function zonedNow(timeZone?: string, at: Date = new Date()): ZonedNow {
   if (timeZone) {
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone,
+        timeZone: (at.getTime() >= FIXED_SINCE && FIXED_ZONES[timeZone]) || timeZone,
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',

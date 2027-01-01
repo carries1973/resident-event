@@ -153,6 +153,12 @@ function SuggestedCard({ event, onToggle }: SuggestedCardProps) {
           {expanded && event.description && (
             <p className="mt-1.5 text-xs text-text-muted">{event.description}</p>
           )}
+          {expanded && (event as AiLocalEvent & { whyRelevant?: string }).whyRelevant && (
+            <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 rounded px-2 py-1">
+              <span className="font-semibold">Why it matters for your residents: </span>
+              {(event as AiLocalEvent & { whyRelevant?: string }).whyRelevant}
+            </p>
+          )}
         </div>
       </div>
     </div>
@@ -283,7 +289,7 @@ export function LocalEventsPage() {
         endDate,
       })
 
-      const result = await generateAI({ systemPrompt, userMessage, temperature: 0.6, maxTokens: 4096 })
+      const result = await generateAI({ systemPrompt, userMessage, temperature: 0.6, maxTokens: 3000 })
       const parsed = parseAiResponse(result.text, aiLocalEventsResponseSchema)
 
       if (!parsed.success) {
@@ -413,7 +419,7 @@ export function LocalEventsPage() {
         {building && (
           <p className="text-xs text-text-muted flex items-center gap-1">
             <MapPin className="h-3 w-3 shrink-0" />
-            Discovering events in <span className="font-medium text-text-secondary ml-0.5">{building.city}, {building.province}</span>
+            Discovering events in <span className="font-medium text-text-secondary ml-0.5">{building.city.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}, {building.province}</span>
           </p>
         )}
 
@@ -453,7 +459,7 @@ export function LocalEventsPage() {
       {/* Generating skeleton */}
       {pageState === 'generating' && (
         <div className="space-y-2">
-          <p className="text-sm text-text-muted italic">Finding community events in {building?.city}…</p>
+          <p className="text-sm text-text-muted italic">Finding community events in {building?.city.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}…</p>
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="h-14 rounded-xl border border-border-default bg-surface animate-pulse" />
           ))}

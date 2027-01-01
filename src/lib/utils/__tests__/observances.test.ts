@@ -99,13 +99,44 @@ describe('observance dates', () => {
   })
 })
 
+describe('fun days that move each year', () => {
+  const on = (id: string, year: number) => {
+    const o = getObservancesForYear(year).find((x) => x.id === id)
+    return o && `${o.month}-${o.day}`
+  }
+  it('lists every observance once', () => {
+    const ids = DEFAULT_OBSERVANCES.map((o) => o.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+  it('works out the 2026 and 2027 dates', () => {
+    expect(on('national_donut_day', 2026)).toBe('6-5')
+    expect(on('national_ice_cream_day', 2026)).toBe('7-19')
+    expect(on('national_hot_dog_day', 2026)).toBe('7-15')
+    expect(on('national_pancake_day', 2026)).toBe('2-17')
+    expect(on('national_pancake_day', 2027)).toBe('2-9')
+    expect(on('world_sleep_day', 2026)).toBe('3-13')
+    expect(on('national_fitness_day', 2027)).toBe('5-1')
+  })
+})
+
 describe('timezone helpers', () => {
   it('reads the date and time in the building timezone', () => {
-    // 2026-11-13 02:30 UTC is the evening of the 12th in Alberta and Ontario
+    // 2026-11-13 02:30 UTC is the evening of the 12th in Alberta and Ontario.
+    // Alberta has stayed on UTC-6 all year since 2026.
     const at = new Date('2026-11-13T02:30:00Z')
-    expect(zonedNow('America/Edmonton', at)).toEqual({ date: '2026-11-12', minutes: 19 * 60 + 30 })
+    expect(zonedNow('America/Edmonton', at)).toEqual({ date: '2026-11-12', minutes: 20 * 60 + 30 })
     expect(zonedNow('America/Toronto', at)).toEqual({ date: '2026-11-12', minutes: 21 * 60 + 30 })
     expect(zonedNow('America/St_Johns', at).minutes).toBe(23 * 60)
+  })
+
+  it('keeps BC, Alberta, NWT and Manitoba on daylight time in winter', () => {
+    const at = new Date('2027-01-15T19:00:00Z')
+    expect(zonedNow('America/Vancouver', at).minutes).toBe(12 * 60)
+    expect(zonedNow('America/Edmonton', at).minutes).toBe(13 * 60)
+    expect(zonedNow('America/Yellowknife', at).minutes).toBe(13 * 60)
+    expect(zonedNow('America/Winnipeg', at).minutes).toBe(14 * 60)
+    // Before the change, the old winter time still applies
+    expect(zonedNow('America/Edmonton', new Date('2026-01-15T19:00:00Z')).minutes).toBe(12 * 60)
   })
 
   it('maps provinces to timezones and honours an explicit setting', () => {

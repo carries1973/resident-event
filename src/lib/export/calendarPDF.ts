@@ -1,16 +1,16 @@
 /**
  * Calendar PDF Export
  *
- * Generates a building-branded monthly calendar as a landscape-oriented
- * PDF using jsPDF. All layout values are governed by the locked export
- * contract enforced through gatekeeper assertions.
+ * Generates a building-branded monthly calendar PDF using a programmatic
+ * canvas-based approach. The calendar grid is drawn directly onto an
+ * HTML Canvas element using the browser's 2D Canvas API, which natively
+ * supports emoji rendering via the system emoji font stack.
  *
- * The exported PDF uses the building's brand colour for the month header
- * and includes the building logo (if provided). No app branding appears
- * anywhere in the output.
+ * This approach avoids DOM-capture libraries (html2canvas, dom-to-image)
+ * which fail on modern CSS colour functions like oklch().
  *
- * Page 1: Calendar grid with events (max 2 per cell) and observance names.
- * Page 2 (legend): All observances with dates + all events with date/time/location.
+ * Page 1: Branded header + programmatically-drawn calendar grid (with emojis)
+ * Page 2 (legend): All observances with dates + all events with date/time/location
  */
 
 import { jsPDF } from 'jspdf'
@@ -31,34 +31,26 @@ export interface CalendarExportParams {
     day?: number
     name: string
     month: number
+    emoji?: string
   }>
   buildingName: string
-  brandColor: string // hex, e.g. "#2E8B8B"
+  brandColor: string // hex, e.g. "#8F1D23"
   logoUrl?: string // data URL or undefined
+  /** Unused — kept for API compatibility */
+  calendarElement?: HTMLElement | null
 }
 
 /** Month names for header display */
 const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
 ]
 
-/** Day-of-week headers (Sunday-first) */
+/** Day-of-week headers */
 const DAY_HEADERS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /**
  * Parse a hex colour string into RGB components.
- * Accepts "#RRGGBB" or "RRGGBB" format.
  */
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace('#', '')
@@ -67,36 +59,6 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
     g: parseInt(clean.substring(2, 4), 16),
     b: parseInt(clean.substring(4, 6), 16),
   }
-}
-
-/**
- * Get the number of rows needed for a calendar month grid.
- * A month needs 5 or 6 rows depending on the starting day and total days.
- */
-function getCalendarRows(year: number, month: number): number {
-  const firstDay = new Date(year, month - 1, 1).getDay() // 0 = Sunday
-  const daysInMonth = new Date(year, month, 0).getDate()
-  const totalCells = firstDay + daysInMonth
-  return Math.ceil(totalCells / 7)
-}
-
-/**
- * Truncate text with ellipsis if it exceeds maxWidth at the given font size.
- */
-function truncateText(
-  doc: jsPDF,
-  text: string,
-  maxWidth: number,
-): string {
-  const textWidth = doc.getTextWidth(text)
-  if (textWidth <= maxWidth) return text
-
-  const ellipsis = '...'
-  let truncated = text
-  while (truncated.length > 0 && doc.getTextWidth(truncated + ellipsis) > maxWidth) {
-    truncated = truncated.slice(0, -1)
-  }
-  return truncated + ellipsis
 }
 
 /**
@@ -118,14 +80,53 @@ function formatDateShort(dateStr: string, year: number): string {
   const monthName = MONTH_NAMES[date.getMonth()]
   const day = date.getDate()
   const dateYear = date.getFullYear()
-  // Only append year if it differs from the calendar year
   if (dateYear !== year) return `${monthName} ${day}, ${dateYear}`
   return `${monthName} ${day}`
 }
 
 /**
- * Draw the branded page header (logo + month/year title).
- * Returns the x-position where the month text starts (after logo if present).
+ * Truncate canvas text to fit within maxWidth pixels.
+ */
+function canvasTruncate(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  const ellipsis = '…'
+  let truncated = text
+  while (truncated.length > 0 && ctx.measureText(truncated + ellipsis).width > maxWidth) {
+    truncated = truncated.slice(0, -1)
+  }
+  return truncated + ellipsis
+}
+
+/**
+ * Word-wrap canvas text into lines that fit within maxWidth pixels.
+ * Returns an array of line strings.
+ */
+function canvasWrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  // Handle emoji prefix (e.g. "🥞 National Pancake Day") — keep emoji on first line
+  const words = text.split(' ')
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test
+    } else {
+      if (current) lines.push(current)
+      // If a single word is too wide, truncate it
+      if (ctx.measureText(word).width > maxWidth) {
+        lines.push(canvasTruncate(ctx, word, maxWidth))
+        current = ''
+      } else {
+        current = word
+      }
+    }
+  }
+  if (current) lines.push(current)
+  return lines
+}
+
+/**
+ * Draw the branded page header (logo + month/year title) using jsPDF.
  */
 async function drawPageHeader(
   doc: jsPDF,
@@ -143,17 +144,14 @@ async function drawPageHeader(
 
   if (logoUrl) {
     try {
-      // Auto-detect the image format from the data URL prefix so JPEG logos
-      // don't cause a format mismatch error in jsPDF.
       const logoFormat = logoUrl.startsWith('data:image/jpeg') ? 'JPEG'
         : logoUrl.startsWith('data:image/png') ? 'PNG'
-        : 'JPEG' // safe fallback for any other format
+        : 'JPEG'
       const logoMaxHeight = 0.5
       const logoMaxWidth = 0.8
       doc.addImage(logoUrl, logoFormat, margin, margin, logoMaxWidth, logoMaxHeight)
       headerTextX = margin + logoMaxWidth + 0.15
     } catch {
-      // Logo failed to render — continue without it rather than aborting export
       headerTextX = margin
     }
   }
@@ -165,16 +163,383 @@ async function drawPageHeader(
 }
 
 /**
+ * Render the calendar grid onto an HTML Canvas element.
+ * Uses the browser's native 2D canvas API which supports emoji rendering.
+ *
+ * @returns A data URL (PNG) of the rendered calendar grid.
+ */
+function renderCalendarToCanvas(params: {
+  year: number
+  month: number
+  events: CalendarExportParams['events']
+  observances: NonNullable<CalendarExportParams['observances']>
+  brandColor: string
+  canvasWidth: number
+  canvasHeight: number
+}): string {
+  const { year, month, events, observances, brandColor, canvasWidth, canvasHeight } = params
+
+  const canvas = document.createElement('canvas')
+  canvas.width = canvasWidth
+  canvas.height = canvasHeight
+  const ctx = canvas.getContext('2d')!
+
+  // ── Colours ──────────────────────────────────────────────────────────
+  const WHITE = '#ffffff'
+  const GRID_LINE = '#e2e8f0'
+  const HEADER_BG = '#f8fafc'
+  const DAY_NUM_COLOR = '#1e293b'
+  const DAY_NUM_TODAY = brandColor
+  const OBS_COLOR = '#64748b'
+  const EVENT_COLOR = brandColor
+  const HEADER_TEXT = '#475569'
+  const TODAY_BG = '#fef2f2'
+
+  // ── Layout ────────────────────────────────────────────────────────────
+  const PAD = 0
+  const HEADER_ROW_H = Math.round(canvasHeight * 0.065) // day-of-week header
+  const gridTop = PAD + HEADER_ROW_H
+  const gridWidth = canvasWidth - PAD * 2
+  const gridHeight = canvasHeight - PAD - gridTop
+
+  // Determine number of rows needed
+  const firstDay = new Date(year, month - 1, 1).getDay() // 0=Sun
+  const daysInMonth = new Date(year, month, 0).getDate()
+  const totalCells = firstDay + daysInMonth
+  const numRows = Math.ceil(totalCells / 7)
+
+  const cellW = gridWidth / 7
+  const cellH = gridHeight / numRows
+
+  // Today for highlighting
+  const today = new Date()
+  const isCurrentMonth = today.getFullYear() === year && today.getMonth() + 1 === month
+  const todayDate = isCurrentMonth ? today.getDate() : -1
+
+  // Build lookup maps
+  const obsMap = new Map<number, Array<{ emoji?: string; name: string }>>()
+  for (const obs of observances) {
+    if (obs.month !== month) continue
+    const day = obs.day ?? 0 // 0 = all month
+    if (!obsMap.has(day)) obsMap.set(day, [])
+    obsMap.get(day)!.push({ emoji: obs.emoji, name: obs.name })
+  }
+
+  const evtMap = new Map<number, string[]>()
+  for (const evt of events) {
+    const d = new Date(evt.date + 'T00:00:00')
+    if (d.getFullYear() !== year || d.getMonth() + 1 !== month) continue
+    const day = d.getDate()
+    if (!evtMap.has(day)) evtMap.set(day, [])
+    evtMap.get(day)!.push(evt.name)
+  }
+
+  // ── Background ────────────────────────────────────────────────────────
+  ctx.fillStyle = WHITE
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+  // ── Day-of-week header row ────────────────────────────────────────────
+  ctx.fillStyle = HEADER_BG
+  ctx.fillRect(PAD, PAD, gridWidth, HEADER_ROW_H)
+
+  const headerFontSize = Math.round(cellW * 0.13)
+  ctx.font = `600 ${headerFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+  ctx.fillStyle = HEADER_TEXT
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  for (let col = 0; col < 7; col++) {
+    const x = PAD + col * cellW + cellW / 2
+    const y = PAD + HEADER_ROW_H / 2
+    ctx.fillText(DAY_HEADERS[col], x, y)
+  }
+
+  // ── Grid cells ────────────────────────────────────────────────────────
+  const dayNumFontSize = Math.round(cellW * 0.12)
+  const obsFontSize = Math.round(cellW * 0.065)
+  const evtFontSize = Math.round(cellW * 0.065)
+  const lineH = obsFontSize * 1.45
+
+  for (let i = 0; i < numRows * 7; i++) {
+    const col = i % 7
+    const row = Math.floor(i / 7)
+    const dayNum = i - firstDay + 1
+    const cellX = PAD + col * cellW
+    const cellY = gridTop + row * cellH
+
+    // Cell background
+    if (dayNum === todayDate) {
+      ctx.fillStyle = TODAY_BG
+      ctx.fillRect(cellX, cellY, cellW, cellH)
+    }
+
+    // Cell border
+    ctx.strokeStyle = GRID_LINE
+    ctx.lineWidth = 1
+    ctx.strokeRect(cellX, cellY, cellW, cellH)
+
+    if (dayNum < 1 || dayNum > daysInMonth) continue
+
+    // Day number
+    const dayNumX = cellX + cellW - 8
+    const dayNumY = cellY + dayNumFontSize + 6
+    ctx.font = `700 ${dayNumFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+    ctx.fillStyle = dayNum === todayDate ? DAY_NUM_TODAY : DAY_NUM_COLOR
+    ctx.textAlign = 'right'
+    ctx.textBaseline = 'top'
+    ctx.fillText(String(dayNum), dayNumX, dayNumY)
+
+    // Content area below day number
+    const contentX = cellX + 6
+    const contentMaxW = cellW - 12
+    let contentY = dayNumY + dayNumFontSize + 4
+
+    // Observances for this day
+    // Draw emoji and text separately to avoid unreliable emoji font measurement
+    const dayObs = obsMap.get(dayNum) ?? []
+    const emojiFont = `${obsFontSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`
+    const textFont = `${obsFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+    // Emoji are rendered as square at obsFontSize px; add a comfortable gap after
+    const emojiBoxW = obsFontSize + 5
+    for (const obs of dayObs) {
+      if (contentY + lineH > cellY + cellH - 4) break
+      const hasEmoji = Boolean(obs.emoji)
+      const firstLineTextX = contentX + (hasEmoji ? emojiBoxW : 0)
+      const firstLineMaxW = contentMaxW - (hasEmoji ? emojiBoxW : 0)
+      // Measure and wrap only the text portion using regular font
+      ctx.font = textFont
+      const lines = canvasWrapText(ctx, obs.name, firstLineMaxW)
+      ctx.fillStyle = OBS_COLOR
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      // Draw emoji on first line only
+      if (hasEmoji) {
+        ctx.font = emojiFont
+        ctx.fillText(obs.emoji!, contentX, contentY)
+      }
+      // Draw text lines: first line indented after emoji, subsequent lines full width
+      ctx.font = textFont
+      for (let li = 0; li < lines.length; li++) {
+        if (contentY + lineH > cellY + cellH - 4) break
+        const lineX = li === 0 ? firstLineTextX : contentX
+        ctx.fillText(lines[li], lineX, contentY)
+        contentY += lineH
+      }
+    }
+
+    // Events for this day
+    const dayEvts = evtMap.get(dayNum) ?? []
+    for (const evtName of dayEvts) {
+      if (contentY + lineH > cellY + cellH - 4) break
+      ctx.font = `600 ${evtFontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+      ctx.fillStyle = EVENT_COLOR
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      const lines = canvasWrapText(ctx, evtName, contentMaxW)
+      for (const line of lines) {
+        if (contentY + lineH > cellY + cellH - 4) break
+        ctx.fillText(line, contentX, contentY)
+        contentY += lineH
+      }
+    }
+  }
+
+  // ── All-month observances banner at bottom ────────────────────────────
+  const allMonthObs = obsMap.get(0) ?? []
+  if (allMonthObs.length > 0) {
+    const bannerH = Math.round(obsFontSize * 1.8)
+    const bannerY = canvasHeight - bannerH
+    ctx.fillStyle = '#f1f5f9'
+    ctx.fillRect(PAD, bannerY, gridWidth, bannerH)
+    ctx.strokeStyle = GRID_LINE
+    ctx.lineWidth = 1
+    ctx.strokeRect(PAD, bannerY, gridWidth, bannerH)
+
+    const labels = allMonthObs.map((o) => (o.emoji ? `${o.emoji} ${o.name}` : o.name)).join('  ·  ')
+    ctx.font = `${obsFontSize}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+    ctx.fillStyle = OBS_COLOR
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(canvasTruncate(ctx, labels, gridWidth - 20), PAD + gridWidth / 2, bannerY + bannerH / 2)
+  }
+
+  return canvas.toDataURL('image/png')
+}
+
+/**
+ * Render the legend page (observances + events list) onto a canvas.
+ * Uses the browser's native 2D canvas API for emoji support.
+ */
+function renderLegendToCanvas(params: {
+  observances: NonNullable<CalendarExportParams['observances']>
+  events: CalendarExportParams['events']
+  year: number
+  month: number
+  brandColor: string
+  canvasWidth: number
+  canvasHeight: number
+}): string {
+  const { observances, events, year, month, brandColor, canvasWidth, canvasHeight } = params
+  const monthName = MONTH_NAMES[month - 1]
+
+  const canvas = document.createElement('canvas')
+  canvas.width = canvasWidth
+  canvas.height = canvasHeight
+  const ctx = canvas.getContext('2d')!
+
+  const brandHex = brandColor
+
+  // Background
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvasWidth, canvasHeight)
+
+  const PAD = 40
+  const colGap = 60
+  const colW = (canvasWidth - PAD * 2 - colGap) / 2
+  const leftX = PAD
+  const rightX = PAD + colW + colGap
+
+  const sectionTitleSize = 32
+  const itemSize = 28
+  const lineH = itemSize * 1.6
+  const sectionGapPx = 20
+  const afterSectionGapPx = 12
+
+  const sansFont = `-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`
+  const emojiFont = `"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ${sansFont}`
+
+  // Filter to this month
+  const monthObs = observances.filter((o) => o.month === month)
+  const monthEvts = events.filter((e) => {
+    const d = new Date(e.date + 'T00:00:00')
+    return d.getFullYear() === year && d.getMonth() + 1 === month
+  })
+
+  // Sort observances
+  const sortedObs = [...monthObs].sort((a, b) => {
+    if (a.day != null && b.day != null) return a.day - b.day
+    if (a.day != null) return -1
+    if (b.day != null) return 1
+    return a.name.localeCompare(b.name)
+  })
+
+  // Sort events
+  const sortedEvts = [...monthEvts].sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date)
+    return (a.startTime ?? '').localeCompare(b.startTime ?? '')
+  })
+
+  // ── LEFT: Observances ──────────────────────────────────────────────
+  let leftY = 0
+
+  if (sortedObs.length > 0) {
+    // Section title
+    ctx.font = `700 ${sectionTitleSize}px ${sansFont}`
+    ctx.fillStyle = brandHex
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillText('Observances', leftX, leftY)
+    leftY += sectionTitleSize + sectionGapPx
+
+    // Underline
+    ctx.strokeStyle = brandHex
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(leftX, leftY)
+    ctx.lineTo(leftX + colW, leftY)
+    ctx.stroke()
+    leftY += afterSectionGapPx + 8
+
+    for (const obs of sortedObs) {
+      if (leftY + lineH > canvasHeight) break
+
+      const dateLabel = obs.day != null
+        ? `${monthName} ${obs.day}`
+        : `All of ${monthName}`
+
+      // Date label (bold, muted)
+      ctx.font = `700 ${itemSize}px ${sansFont}`
+      ctx.fillStyle = '#777777'
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      const dateLabelW = ctx.measureText(dateLabel + '  ').width
+      ctx.fillText(dateLabel, leftX, leftY)
+
+      // Emoji (if any)
+      let nameX = leftX + dateLabelW
+      console.log('[LegendCanvas] obs:', JSON.stringify({ name: obs.name, emoji: obs.emoji, hasEmoji: Boolean(obs.emoji) }))
+      if (obs.emoji) {
+        ctx.font = `${itemSize}px ${emojiFont}`
+        ctx.fillText(obs.emoji, nameX, leftY)
+        nameX += itemSize + 4
+      }
+
+      // Observance name
+      ctx.font = `400 ${itemSize}px ${sansFont}`
+      ctx.fillStyle = '#222222'
+      const nameMaxW = colW - dateLabelW - (obs.emoji ? itemSize + 4 : 0)
+      ctx.fillText(canvasTruncate(ctx, obs.name, nameMaxW), nameX, leftY)
+
+      leftY += lineH
+    }
+  }
+
+  // ── RIGHT: Events ──────────────────────────────────────────────────
+  let rightY = 0
+
+  if (sortedEvts.length > 0) {
+    // Section title
+    ctx.font = `700 ${sectionTitleSize}px ${sansFont}`
+    ctx.fillStyle = brandHex
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+    ctx.fillText('Resident Events', rightX, rightY)
+    rightY += sectionTitleSize + sectionGapPx
+
+    // Underline
+    ctx.strokeStyle = brandHex
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(rightX, rightY)
+    ctx.lineTo(rightX + colW, rightY)
+    ctx.stroke()
+    rightY += afterSectionGapPx + 8
+
+    for (const evt of sortedEvts) {
+      if (rightY + lineH * 2 > canvasHeight) break
+
+      // Event name (bold)
+      ctx.font = `700 ${itemSize}px ${sansFont}`
+      ctx.fillStyle = '#222222'
+      ctx.textAlign = 'left'
+      ctx.textBaseline = 'top'
+      ctx.fillText(canvasTruncate(ctx, evt.name, colW), rightX, rightY)
+      rightY += itemSize * 1.1
+
+      // Details line
+      const datePart = formatDateShort(evt.date, year)
+      const timePart = evt.startTime && evt.endTime
+        ? `${formatTime(evt.startTime)} – ${formatTime(evt.endTime)}`
+        : evt.startTime ? formatTime(evt.startTime) : ''
+      const locationPart = evt.location || ''
+      const detail = [datePart, timePart, locationPart].filter(Boolean).join('  ·  ')
+
+      ctx.font = `400 ${Math.round(itemSize * 0.85)}px ${sansFont}`
+      ctx.fillStyle = '#666666'
+      ctx.fillText(canvasTruncate(ctx, detail, colW), rightX, rightY)
+      rightY += lineH + 8
+    }
+  }
+
+  return canvas.toDataURL('image/png')
+}
+
+/**
  * Export a monthly calendar as a PDF file.
  *
- * This function:
- * 1. Validates the locked export config via gatekeeper assertions
- * 2. Builds a landscape letter-size PDF (11" x 8.5")
- * 3. Draws a branded header with optional logo and month/year
- * 4. Renders day-of-week headers
- * 5. Draws the calendar grid with events (max 2 per cell) and observance names
- * 6. Adds a legend page listing all observances and all events with details
- * 7. Saves the PDF with a building-branded filename
+ * Draws the calendar grid programmatically using the browser's Canvas 2D API
+ * (which natively supports emoji rendering), then embeds it into a landscape
+ * letter PDF with a branded header. A legend page lists all observances and
+ * events with full details.
  */
 export async function exportCalendarPDF(
   params: CalendarExportParams,
@@ -186,21 +551,16 @@ export async function exportCalendarPDF(
   assertExportConfig(config)
 
   // ── Page setup ────────────────────────────────────────────────────
-  // Letter landscape: 11" wide x 8.5" tall, using inches as units
   const doc = new jsPDF('landscape', 'in', 'letter')
-
   const pageWidth = 11
   const pageHeight = 8.5
-  const margin = config.marginInches // 0.5"
-  const printableWidth = pageWidth - margin * 2 // 10"
-  const printableHeight = pageHeight - margin * 2 // 7.5"
-
+  const margin = config.marginInches
+  const printableWidth = pageWidth - margin * 2
   const brandRgb = hexToRgb(brandColor)
   const monthName = MONTH_NAMES[month - 1]
+  const headerHeight = 0.65
 
-  // ── Header area ───────────────────────────────────────────────────
-  const headerHeight = 0.6 // Reserve 0.6" for header
-
+  // ── Draw header ───────────────────────────────────────────────────
   await drawPageHeader(doc, {
     logoUrl,
     monthName,
@@ -210,153 +570,37 @@ export async function exportCalendarPDF(
     monthHeaderFontSize: config.fontSize.monthHeader,
   })
 
-  // ── Day-of-week headers ───────────────────────────────────────────
-  const gridTop = margin + headerHeight + 0.1
-  const colWidth = printableWidth / 7
-  const headerRowHeight = 0.3
+  // ── Render calendar grid to canvas ───────────────────────────────
+  // Canvas dimensions at 200 DPI for the printable area
+  const DPI = 200
+  const canvasW = Math.round(printableWidth * DPI)
+  const gridAreaH = pageHeight - margin - (margin + headerHeight)
+  const canvasH = Math.round(gridAreaH * DPI)
 
-  doc.setFont('helvetica', 'bold')
-  doc.setFontSize(config.fontSize.dayOfWeek) // 12pt
-  doc.setTextColor(0x33, 0x33, 0x33) // #333333
+  try {
+    const imgData = renderCalendarToCanvas({
+      year,
+      month,
+      events,
+      observances,
+      brandColor,
+      canvasWidth: canvasW,
+      canvasHeight: canvasH,
+    })
 
-  for (let col = 0; col < 7; col++) {
-    const x = margin + col * colWidth
-    const textWidth = doc.getTextWidth(DAY_HEADERS[col])
-    doc.text(DAY_HEADERS[col], x + (colWidth - textWidth) / 2, gridTop + 0.2)
-  }
-
-  // ── Calendar grid ─────────────────────────────────────────────────
-  const numRows = getCalendarRows(year, month)
-  const gridContentTop = gridTop + headerRowHeight
-  const availableGridHeight = printableHeight - headerHeight - 0.1 - headerRowHeight
-  const cellHeight = Math.max(config.cellHeightInches, availableGridHeight / numRows)
-
-  const firstDayOfWeek = new Date(year, month - 1, 1).getDay()
-  const daysInMonth = new Date(year, month, 0).getDate()
-
-  // Group events by day number for quick lookup
-  const eventsByDay = new Map<
-    number,
-    Array<{ name: string; status: string; startTime?: string; endTime?: string; location?: string }>
-  >()
-  for (const event of events) {
-    const eventDate = new Date(event.date + 'T00:00:00')
-    if (eventDate.getFullYear() === year && eventDate.getMonth() + 1 === month) {
-      const day = eventDate.getDate()
-      if (!eventsByDay.has(day)) {
-        eventsByDay.set(day, [])
-      }
-      eventsByDay.get(day)!.push({
-        name: event.name,
-        status: event.status,
-        startTime: event.startTime,
-        endTime: event.endTime,
-        location: event.location,
-      })
-    }
-  }
-
-  // Group observances by day for quick lookup
-  // day === undefined means month-long — we skip those in the grid (too many cells)
-  const observancesByDay = new Map<number, Array<{ name: string }>>()
-  for (const obs of observances) {
-    if (obs.day != null && obs.month === month) {
-      if (!observancesByDay.has(obs.day)) {
-        observancesByDay.set(obs.day, [])
-      }
-      observancesByDay.get(obs.day)!.push({ name: obs.name })
-    }
-  }
-
-  // Draw cell borders and content
-  doc.setDrawColor(0xd0, 0xd0, 0xd0) // #D0D0D0
-  doc.setLineWidth(0.5 / 72) // 0.5pt → inches
-
-  for (let row = 0; row < numRows; row++) {
-    for (let col = 0; col < 7; col++) {
-      const cellIndex = row * 7 + col
-      const dayNum = cellIndex - firstDayOfWeek + 1
-
-      const x = margin + col * colWidth
-      const y = gridContentTop + row * cellHeight
-
-      // Draw cell border
-      doc.rect(x, y, colWidth, cellHeight)
-
-      // Only render content for valid days of the month
-      if (dayNum >= 1 && dayNum <= daysInMonth) {
-        // Day number: 10.5pt bold #333333, top-left of cell
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(config.fontSize.dayNumber) // 10.5pt
-        doc.setTextColor(0x33, 0x33, 0x33)
-        doc.text(String(dayNum), x + 0.05, y + 0.18)
-
-        let contentY = y + 0.32 // cursor below day number
-        const lineH = 0.15 // line height for cell content
-        const maxTextWidth = colWidth - 0.1
-
-        // ── Observances for this day (italic, muted grey, 8.5pt) ─────
-        const dayObservances = observancesByDay.get(dayNum)
-        if (dayObservances && dayObservances.length > 0) {
-          doc.setFont('helvetica', 'italic')
-          doc.setFontSize(8.5) // smaller than event text — visual hierarchy
-          doc.setTextColor(0x77, 0x77, 0x77) // #777777
-
-          const maxObs = 2 // never crowd the cell
-          const displayObs = dayObservances.slice(0, maxObs)
-          const bulletSize = 0.055 // small square bullet (inches)
-          const bulletGap = 0.04  // gap between bullet and text
-          for (const obs of displayObs) {
-            // Draw a small filled square as an icon substitute
-            doc.setFillColor(0x99, 0x99, 0x99)
-            doc.rect(x + 0.05, contentY - bulletSize + 0.005, bulletSize, bulletSize, 'F')
-            const obsText = truncateText(doc, obs.name, maxTextWidth - bulletSize - bulletGap)
-            doc.setTextColor(0x77, 0x77, 0x77)
-            doc.text(obsText, x + 0.05 + bulletSize + bulletGap, contentY)
-            contentY += lineH
-          }
-          if (dayObservances.length > maxObs) {
-            doc.setFillColor(0x99, 0x99, 0x99)
-            doc.text(`+${dayObservances.length - maxObs} more`, x + 0.05, contentY)
-            contentY += lineH
-          }
-
-          // Add a tiny gap between observances and events
-          contentY += 0.02
-        }
-
-        // ── Events for this day ───────────────────────────────────────
-        const dayEvents = eventsByDay.get(dayNum)
-        if (dayEvents && dayEvents.length > 0) {
-          doc.setFont('helvetica', 'normal')
-          doc.setFontSize(config.fontSize.eventText) // 9.5pt
-          doc.setTextColor(0x44, 0x44, 0x44) // #444444
-
-          const displayCount = Math.min(dayEvents.length, config.maxEventsPerCell)
-
-          for (let i = 0; i < displayCount; i++) {
-            const eventName = truncateText(doc, dayEvents[i].name, maxTextWidth)
-            doc.text(eventName, x + 0.05, contentY)
-            contentY += lineH
-          }
-
-          // Overflow indicator
-          if (dayEvents.length > config.maxEventsPerCell) {
-            const overflow = dayEvents.length - config.maxEventsPerCell
-            doc.setFont('helvetica', 'italic')
-            doc.setFontSize(config.fontSize.eventText)
-            doc.setTextColor(0x88, 0x88, 0x88) // #888888
-            doc.text(`+${overflow} more`, x + 0.05, contentY)
-          }
-        }
-      }
-    }
+    const gridTop = margin + headerHeight
+    doc.addImage(imgData, 'PNG', margin, gridTop, printableWidth, gridAreaH)
+  } catch (err) {
+    console.error('[CalendarPDF] Canvas render failed:', err)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(10)
+    doc.setTextColor(0x88, 0x88, 0x88)
+    doc.text('Calendar grid could not be rendered.', margin, margin + headerHeight + 0.5)
   }
 
   // ══════════════════════════════════════════════════════════════════
   // ── PAGE 2: Legend ────────────────────────────────────────────────
   // ══════════════════════════════════════════════════════════════════
-  // Only add the legend page if there are observances or events to list.
   const monthObservances = observances.filter((o) => o.month === month)
   const monthEvents = events.filter((e) => {
     const d = new Date(e.date + 'T00:00:00')
@@ -366,7 +610,6 @@ export async function exportCalendarPDF(
   if (monthObservances.length > 0 || monthEvents.length > 0) {
     doc.addPage('letter', 'landscape')
 
-    // ── Legend page header ─────────────────────────────────────────
     await drawPageHeader(doc, {
       logoUrl,
       monthName,
@@ -387,127 +630,28 @@ export async function exportCalendarPDF(
     doc.setLineWidth(0.5 / 72)
     doc.line(margin, margin + 0.65, pageWidth - margin, margin + 0.65)
 
-    // ── Two-column layout ──────────────────────────────────────────
-    const legendTop = margin + 0.8
-    const colGap = 0.3
-    const legendColWidth = (printableWidth - colGap) / 2
-    const leftColX = margin
-    const rightColX = margin + legendColWidth + colGap
+    // ── Canvas-rendered legend (supports emoji) ────────────────────
+    const legendTop = margin + 0.75
+    const legendAreaH = pageHeight - legendTop - margin * 0.8
+    const legendCanvasW = Math.round(printableWidth * DPI)
+    const legendCanvasH = Math.round(legendAreaH * DPI)
 
-    let leftY = legendTop
-    let rightY = legendTop
-
-    const sectionTitleSize = 10
-    const itemFontSize = 9.5
-    const itemLineHeight = 0.2
-    const sectionGap = 0.12
-    const afterSectionGap = 0.08
-
-    // ── LEFT COLUMN: Observances ───────────────────────────────────
-    if (monthObservances.length > 0) {
-      // Section heading
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(sectionTitleSize)
-      doc.setTextColor(brandRgb.r, brandRgb.g, brandRgb.b)
-      doc.text('Observances', leftColX, leftY)
-      leftY += sectionGap
-
-      // Thin rule under heading
-      doc.setDrawColor(brandRgb.r, brandRgb.g, brandRgb.b)
-      doc.setLineWidth(0.5 / 72)
-      doc.line(leftColX, leftY, leftColX + legendColWidth, leftY)
-      leftY += afterSectionGap + 0.05
-
-      // Sort observances: day-specific first (by day), then month-long
-      const sorted = [...monthObservances].sort((a, b) => {
-        if (a.day != null && b.day != null) return a.day - b.day
-        if (a.day != null) return -1
-        if (b.day != null) return 1
-        return a.name.localeCompare(b.name)
+    try {
+      const legendImg = renderLegendToCanvas({
+        observances,
+        events,
+        year,
+        month,
+        brandColor,
+        canvasWidth: legendCanvasW,
+        canvasHeight: legendCanvasH,
       })
-
-      for (const obs of sorted) {
-        // Date label
-        let dateLabel: string
-        if (obs.day != null) {
-          dateLabel = `${monthName} ${obs.day}`
-        } else {
-          dateLabel = `All of ${monthName}` // month-long
-        }
-
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(itemFontSize)
-        doc.setTextColor(0x33, 0x33, 0x33)
-
-        // Date in grey, name in black
-        const dateLabelWidth = doc.getTextWidth(dateLabel + '  ')
-        doc.setTextColor(0x77, 0x77, 0x77)
-        doc.text(dateLabel, leftColX, leftY)
-        doc.setTextColor(0x22, 0x22, 0x22)
-        doc.setFont('helvetica', 'normal')
-        const obsName = truncateText(doc, obs.name, legendColWidth - dateLabelWidth)
-        doc.text(obsName, leftColX + dateLabelWidth, leftY)
-
-        leftY += itemLineHeight
-      }
+      doc.addImage(legendImg, 'PNG', margin, legendTop, printableWidth, legendAreaH)
+    } catch (err) {
+      console.error('[CalendarPDF] Legend canvas render failed:', err)
     }
 
-    // ── RIGHT COLUMN: Events ───────────────────────────────────────
-    if (monthEvents.length > 0) {
-      // Section heading
-      doc.setFont('helvetica', 'bold')
-      doc.setFontSize(sectionTitleSize)
-      doc.setTextColor(brandRgb.r, brandRgb.g, brandRgb.b)
-      doc.text('Resident Event Planner', rightColX, rightY)
-      rightY += sectionGap
-
-      // Thin rule under heading
-      doc.setDrawColor(brandRgb.r, brandRgb.g, brandRgb.b)
-      doc.setLineWidth(0.5 / 72)
-      doc.line(rightColX, rightY, rightColX + legendColWidth, rightY)
-      rightY += afterSectionGap + 0.05
-
-      // Sort events by date then name
-      const sortedEvents = [...monthEvents].sort((a, b) => {
-        if (a.date !== b.date) return a.date.localeCompare(b.date)
-        const aTime = a.startTime ?? ''
-        const bTime = b.startTime ?? ''
-        if (aTime !== bTime) return aTime.localeCompare(bTime)
-        return a.name.localeCompare(b.name)
-      })
-
-      for (const event of sortedEvents) {
-        // Event name (bold)
-        doc.setFont('helvetica', 'bold')
-        doc.setFontSize(itemFontSize)
-        doc.setTextColor(0x22, 0x22, 0x22)
-        const eventNameText = truncateText(doc, event.name, legendColWidth)
-        doc.text(eventNameText, rightColX, rightY)
-        rightY += itemLineHeight * 0.85
-
-        // Detail line: date + time + location (smaller, grey)
-        const datePart = formatDateShort(event.date, year)
-        const timePart =
-          event.startTime && event.endTime
-            ? `${formatTime(event.startTime)} – ${formatTime(event.endTime)}`
-            : event.startTime
-              ? formatTime(event.startTime)
-              : ''
-        const locationPart = event.location || ''
-
-        const detailParts = [datePart, timePart, locationPart].filter(Boolean)
-        const detailLine = detailParts.join('  ·  ')
-
-        doc.setFont('helvetica', 'normal')
-        doc.setFontSize(8.5)
-        doc.setTextColor(0x66, 0x66, 0x66)
-        const detailText = truncateText(doc, detailLine, legendColWidth)
-        doc.text(detailText, rightColX, rightY)
-        rightY += itemLineHeight + 0.04 // extra gap between events
-      }
-    }
-
-    // ── Footer note ────────────────────────────────────────────────
+    // ── Footer ──────────────────────────────────────────────────────
     const footerY = pageHeight - margin * 0.6
     doc.setFont('helvetica', 'italic')
     doc.setFontSize(8)
@@ -517,6 +661,15 @@ export async function exportCalendarPDF(
       pageWidth / 2,
       footerY,
       { align: 'center' },
+    )
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(0xcc, 0xcc, 0xcc)
+    doc.text(
+      'Generated by Resident Event Planner · propertyconsultinggroup.ca',
+      pageWidth - margin,
+      footerY,
+      { align: 'right' },
     )
   }
 

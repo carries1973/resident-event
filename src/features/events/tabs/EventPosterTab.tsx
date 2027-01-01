@@ -9,6 +9,7 @@ import { useBuildingStore } from '@/lib/store/buildingStore'
 import { useEventStore } from '@/lib/store/eventStore'
 import { formatDate, formatTime } from '@/lib/utils/dates'
 import { cn } from '@/lib/utils'
+import { getObservancesInRange } from '@/lib/utils/observances'
 import { eventRsvpUrl } from '@/lib/utils/marketing'
 import type { Event, EventPosterSettings } from '@/lib/types/event'
 import {
@@ -78,21 +79,32 @@ export function EventPosterTab({ event }: EventPosterTabProps) {
   const template: PosterTemplate =
     (settings?.templateId && getPosterTemplateById(settings.templateId)) || suggested
 
+  // An observance on the event's date fills the headline until marketing copy exists
+  const observanceLabel = useMemo(() => {
+    if (!event.date) return ''
+    const match = getObservancesInRange(event.date, event.date, { province: building?.province }).find(
+      (o) => o.type !== 'theme' && o.date,
+    )
+    return match?.name ?? ''
+  }, [event.date, building?.province])
+
   const defaults: Record<TextKey, string> = useMemo(
     () => ({
       name: event.name,
-      headline: event.marketing?.posterCopy?.hook ?? '',
+      headline: event.marketing?.posterCopy?.hook ?? observanceLabel,
       dateTime: defaultDateTime(event),
       location: event.location ?? '',
       details: event.marketing?.posterCopy?.supportingText ?? event.description ?? '',
       cta: event.marketing?.posterCopy?.cta ?? 'Join Us',
     }),
-    [event],
+    [event, observanceLabel],
   )
 
   const value = (key: TextKey): string => settings?.text?.[key] ?? defaults[key]
 
-  const showQr = settings?.showQr ?? true
+  // Off by default: events are stored only in the manager's browser, so a
+  // resident who scans the code would see "Event not found".
+  const showQr = settings?.showQr ?? false
   const showLogo = settings?.showLogo ?? true
   const rsvpUrl = eventRsvpUrl(event) ?? ''
 
@@ -350,7 +362,7 @@ export function EventPosterTab({ event }: EventPosterTabProps) {
               </p>
               <p className="mt-0.5 text-xs text-text-muted">
                 {event.rsvpEnabled
-                  ? 'A scannable code that opens this event’s RSVP page.'
+                  ? 'Not ready for residents yet: events are saved only in this browser, so the code will not open on other phones.'
                   : 'Turn on RSVP for this event to add a scannable code.'}
               </p>
             </div>
