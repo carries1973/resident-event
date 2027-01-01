@@ -3,7 +3,8 @@ import { useAppStore } from '@/lib/store/appStore'
 import { useEventStore, computeEventStatus } from '@/lib/store/eventStore'
 import { useLocalEventStore } from '@/lib/store/localEventStore'
 import { generateCalendarGrid, getShortDayNames } from '@/lib/utils/dates'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { getObservancesForYear } from '@/lib/utils/observances'
+import { useObservanceProvince } from './useObservanceProvince'
 import { CalendarCell } from '@/features/calendar/CalendarCell'
 import type { Event } from '@/lib/types/event'
 import type { LocalEvent } from '@/lib/types/localEvent'
@@ -28,6 +29,7 @@ export function CalendarGrid({
 
   const { year, month, statusFilters, buildingFilter, observanceTypeFilters } =
     calendar
+  const province = useObservanceProvince()
 
   const grid = useMemo(
     () => generateCalendarGrid(year, month),
@@ -92,7 +94,7 @@ export function CalendarGrid({
   // Filter observances for this month.
   // Themes are internal planning context — excluded from the calendar grid.
   const monthObservances = useMemo(() => {
-    return DEFAULT_OBSERVANCES.filter((obs: Observance) => {
+    return getObservancesForYear(year, { province }).filter((obs: Observance) => {
       // Must be in this month
       if (obs.month !== month) return false
 
@@ -109,7 +111,7 @@ export function CalendarGrid({
 
       return true
     })
-  }, [month, disabledObservanceIds, observanceTypeFilters])
+  }, [year, month, province, disabledObservanceIds, observanceTypeFilters])
 
   // Index observances by day.
   // Month-long observances (no `day`) appear only on day 1 of the month —

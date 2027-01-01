@@ -1,9 +1,12 @@
 import { Badge } from '@/components/ui/badge'
 import { getMonthName } from '@/lib/utils/dates'
+import { observanceDateNote } from '@/lib/utils/observances'
 import type { Observance } from '@/lib/types/observance'
 
 interface ObservanceListProps {
   observances: Observance[]
+  /** Year the dates were worked out for */
+  year: number
   disabledIds: string[]
   onToggle: (id: string) => void
   customIds?: Set<string>
@@ -32,6 +35,7 @@ const TYPE_LABELS: Record<string, string> = {
  */
 export function ObservanceList({
   observances,
+  year,
   disabledIds,
   onToggle,
   customIds,
@@ -50,9 +54,13 @@ export function ObservanceList({
       {observances.map((obs) => {
         const isDisabled = disabledIds.includes(obs.id)
         const isCustom = customIds?.has(obs.id) ?? false
+        const weekday = obs.day
+          ? new Date(year, obs.month - 1, obs.day).toLocaleDateString('en-CA', { weekday: 'long' })
+          : ''
+        const note = observanceDateNote(obs)
         const dateLabel = obs.day
-          ? `${getMonthName(obs.month)} ${obs.day}`
-          : getMonthName(obs.month)
+          ? `${weekday}, ${getMonthName(obs.month)} ${obs.day}, ${year}${note ? ` (${note})` : ''}`
+          : `${getMonthName(obs.month)} ${year}`
 
         return (
           <div

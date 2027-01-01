@@ -367,16 +367,21 @@ describe('computeEventStatus', () => {
   })
 
   it('keeps active status when end time has not passed', () => {
-    // Use tomorrow's date
-    const tomorrow = new Date()
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    const isoTomorrow = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
-    const event = createTestEvent({
-      status: 'active',
-      date: isoTomorrow,
-      endTime: '23:59',
-    })
-    expect(computeEventStatus(event)).toBe('active')
+    const event = createTestEvent({ status: 'active', date: '2026-11-12', endTime: '21:00' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 20 * 60 })).toBe('active')
+  })
+
+  it('shows a future-dated active event as scheduled', () => {
+    const event = createTestEvent({ status: 'active', date: '2026-11-13', endTime: '21:00' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 20 * 60 })).toBe('scheduled')
+  })
+
+  it('uses the time at the building, not the viewer', () => {
+    // 8:30 PM event end in Toronto. A viewer in Calgary at 7:00 PM local is
+    // looking at 9:00 PM Toronto time, so the event has ended.
+    const event = createTestEvent({ status: 'scheduled', date: '2026-11-12', endTime: '20:30' })
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 21 * 60 })).toBe('needs_closeout')
+    expect(computeEventStatus(event, { date: '2026-11-12', minutes: 19 * 60 })).toBe('active')
   })
 
   it('returns the stored status for completed events', () => {

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useAppStore } from '@/lib/store/appStore'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { useBuildingStore } from '@/lib/store/buildingStore'
+import { getObservancesForYear } from '@/lib/utils/observances'
 import { ObservanceFilters } from './ObservanceFilters'
 import { ObservanceList } from './ObservanceList'
 import { Button } from '@/components/ui/button'
@@ -26,7 +27,8 @@ const EMOJI_OPTIONS = ['🎉', '🏢', '🌟', '📅', '🎊', '🤝', '🏠', '
  * ObservancesPage — main page for managing observances.
  * Route: /observances
  *
- * Pre-populated with DEFAULT_OBSERVANCES — this page is never empty per spec.
+ * Pre-populated with the built-in observances, shown with their real dates
+ * for the chosen year and the current building's province.
  * Users can filter by month and type, toggle observances on/off,
  * and add custom observances (building-specific dates, anniversaries).
  */
@@ -36,6 +38,13 @@ export function ObservancesPage() {
   const toggleObservance = useAppStore((s) => s.toggleObservance)
   const addCustomObservance = useAppStore((s) => s.addCustomObservance)
   const removeCustomObservance = useAppStore((s) => s.removeCustomObservance)
+
+  const currentBuildingId = useAppStore((s) => s.currentBuildingId)
+  const province = useBuildingStore(
+    (s) => s.buildings.find((b) => b.id === currentBuildingId)?.province,
+  )
+  const thisYear = new Date().getFullYear()
+  const [year, setYear] = useState(thisYear)
 
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null)
   const [selectedTypes, setSelectedTypes] = useState<string[]>([])
@@ -51,8 +60,8 @@ export function ObservancesPage() {
   const [addError, setAddError] = useState('')
 
   const allObservances = useMemo(() => {
-    return [...DEFAULT_OBSERVANCES, ...customObservances]
-  }, [customObservances])
+    return getObservancesForYear(year, { province, custom: customObservances })
+  }, [year, province, customObservances])
 
   const filteredObservances = useMemo(() => {
     return allObservances.filter((obs: Observance) => {
@@ -242,6 +251,27 @@ export function ObservancesPage() {
         />
       </div>
 
+      {/* Year */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium text-text-primary">Dates for</span>
+        {[thisYear, thisYear + 1, thisYear + 2].map((y) => (
+          <Button
+            key={y}
+            size="sm"
+            variant={y === year ? 'default' : 'outline'}
+            onClick={() => setYear(y)}
+            aria-pressed={y === year}
+          >
+            {y}
+          </Button>
+        ))}
+        <span className="text-xs text-text-muted">
+          Holidays that move each year are recalculated.
+          {province ? ` Showing holidays observed in ${province}.` : ''} Religious dates without a
+          published date for the year are left out.
+        </span>
+      </div>
+
       {/* Count */}
       <p className="text-sm text-text-muted">
         Showing {filteredCount} of {totalCount} observances
@@ -253,6 +283,7 @@ export function ObservancesPage() {
       {/* List */}
       <ObservanceList
         observances={filteredObservances}
+        year={year}
         disabledIds={disabledObservanceIds}
         onToggle={toggleObservance}
         customIds={customIds}

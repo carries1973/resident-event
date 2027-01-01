@@ -145,6 +145,27 @@ export function generateCalendarGrid(year: number, month: number): (number | nul
   return grid
 }
 
+/**
+ * A Date's calendar day as YYYY-MM-DD in the device's own timezone.
+ * Use this instead of date.toISOString().slice(0, 10), which converts to UTC
+ * first and so returns tomorrow's date during the evening in Canada.
+ */
+export function toISODate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+/** Day of the week for an ISO date: "Saturday". Empty string for an invalid date. */
+export function weekdayName(iso: string): string {
+  const date = new Date(iso + 'T00:00:00')
+  return isNaN(date.getTime()) ? '' : DAY_NAMES[date.getDay()]
+}
+
+/** "Saturday, December 12, 2026". Empty string for an invalid date. */
+export function formatDateWithWeekday(iso: string): string {
+  const weekday = weekdayName(iso)
+  return weekday ? `${weekday}, ${formatDate(iso)}` : ''
+}
+
 /** Get today's date as ISO string (YYYY-MM-DD) */
 export function todayISO(): string {
   const d = new Date()

@@ -5,7 +5,8 @@ import { useAppStore } from '@/lib/store/appStore'
 import { useEventStore, computeEventStatus } from '@/lib/store/eventStore'
 import { useLocalEventStore } from '@/lib/store/localEventStore'
 import { getMonthName } from '@/lib/utils/dates'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { getObservancesForYear } from '@/lib/utils/observances'
+import { useObservanceProvince } from './useObservanceProvince'
 import { Button } from '@/components/ui/button'
 import { CalendarFilters } from '@/features/calendar/CalendarFilters'
 import { CalendarGrid } from '@/features/calendar/CalendarGrid'
@@ -35,6 +36,7 @@ export function CalendarPage() {
 
   const setCalendarMonth = useAppStore((s) => s.setCalendarMonth)
   const { year, month, statusFilters, buildingFilter, observanceTypeFilters } = calendar
+  const province = useObservanceProvince()
 
   const hasEvents = events.length > 0
 
@@ -131,7 +133,7 @@ export function CalendarPage() {
   // the drawer for every day of that month since they span the whole period.
   const selectedDayObservances = useMemo(() => {
     if (selectedDay === null) return []
-    return DEFAULT_OBSERVANCES.filter((obs: Observance) => {
+    return getObservancesForYear(year, { province }).filter((obs: Observance) => {
       if (obs.month !== month) return false
       // Themes are internal — not shown in the calendar at all
       if (obs.type === 'theme') return false
@@ -146,7 +148,7 @@ export function CalendarPage() {
       if (obs.day != null && obs.day !== selectedDay) return false
       return true
     })
-  }, [selectedDay, month, disabledObservanceIds, observanceTypeFilters])
+  }, [selectedDay, year, month, province, disabledObservanceIds, observanceTypeFilters])
 
   function handleDayClick(day: number) {
     setSelectedDay(day)

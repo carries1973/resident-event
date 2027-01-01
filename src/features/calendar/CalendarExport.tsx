@@ -33,7 +33,7 @@ import { useEventStore } from '@/lib/store/eventStore'
 import { useBuildingStore } from '@/lib/store/buildingStore'
 import { useAppStore } from '@/lib/store/appStore'
 import { exportCalendarPDF } from '@/lib/export/calendarPDF'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { getObservancesForYear } from '@/lib/utils/observances'
 
 interface CalendarExportProps {
   year: number
@@ -82,7 +82,7 @@ export function CalendarExport({ year, month }: CalendarExportProps) {
 
       // Filter observances for the current month, excluding ones the user has
       // disabled and excluding themes (internal planning context only)
-      const monthObservances = DEFAULT_OBSERVANCES.filter((obs) => {
+      const monthObservances = getObservancesForYear(year, { province: building.province }).filter((obs) => {
         if (obs.month !== month) return false
         if (obs.type === 'theme') return false
         if (disabledObservanceIds.includes(obs.id)) return false
