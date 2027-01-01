@@ -48,6 +48,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
+import { toISODate, todayISO } from '@/lib/utils/dates'
 import { toast } from 'sonner'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -73,8 +74,8 @@ function defaultRange() {
   const end = new Date(today)
   end.setDate(end.getDate() + 60)
   return {
-    start: today.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
+    start: toISODate(today),
+    end: toISODate(end),
   }
 }
 
@@ -259,7 +260,7 @@ export function LocalEventsPage() {
   const aiConfigured = isAiConfigured()
 
   // Saved events sorted: upcoming first, then past
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayISO()
   const savedUpcoming = [...localEvents]
     .filter((e) => e.date >= today)
     .sort((a, b) => a.date.localeCompare(b.date))

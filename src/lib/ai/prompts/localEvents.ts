@@ -1,4 +1,5 @@
 import type { Building } from '@/lib/types/building'
+import { buildWeekdayReference } from './eventPlanner'
 
 interface LocalEventsPromptParams {
   building: Building
@@ -50,9 +51,12 @@ RULES:
 5. Be specific to ${building.city} where possible — mention real parks, districts, or venues by name if commonly known
 6. Generate 8–15 events spread across the date window
 7. Vary the categories: markets, festivals, arts, sports, community events
-8. If uncertain about exact dates, use a plausible date within the month the event typically occurs
-9. Omit the url field — leave it out entirely rather than guessing URLs
+8. You cannot look anything up, so every date is an estimate from past patterns. End every description with: "Estimated from past years. Confirm the date with the organizer before promoting."
+9. Take days of the week from the WEEKDAY REFERENCE below. A Saturday market must be dated on a real Saturday.
+10. Leave out one-off events and anything you are not confident recurs every year
+11. Omit the url field — leave it out entirely rather than guessing URLs
 
+${buildWeekdayReference(startDate, endDate)}
 Return ONLY valid JSON matching this exact structure:
 {
   "events": [

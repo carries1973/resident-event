@@ -16,6 +16,7 @@ import { Progress } from '@/components/ui/progress'
 import type { Building } from '@/lib/types/building'
 import type { PlannerState, PlannerAction } from './usePlannerState'
 import { RESIDENT_OPTIONS } from '@/lib/data/residentTypes'
+import { toISODate } from '@/lib/utils/dates'
 
 // ---------------------------------------------------------------------------
 // Date range helpers — single source of truth used by both presets and
@@ -24,12 +25,12 @@ import { RESIDENT_OPTIONS } from '@/lib/data/residentTypes'
 
 /** Returns first day of the month at the given year+month (0-indexed). */
 function monthStart(year: number, month: number): string {
-  return new Date(year, month, 1).toISOString().slice(0, 10)
+  return toISODate(new Date(year, month, 1))
 }
 
 /** Returns last day of the month at the given year+month (0-indexed). */
 function monthEnd(year: number, month: number): string {
-  return new Date(year, month + 1, 0).toISOString().slice(0, 10)
+  return toISODate(new Date(year, month + 1, 0))
 }
 
 /** Quick preset: 1 month starting at `offsetMonths` from today. */
@@ -416,27 +417,6 @@ export function PlannerIntake({
             {/* Popover */}
             {pickerOpen && (
               <div className="absolute left-0 top-full z-50 mt-1.5 rounded-xl border border-border-default bg-surface p-4 shadow-elevated">
-                {/* Preset list at top of popover */}
-                <div className="mb-3 flex flex-wrap gap-1.5 border-b border-border-default pb-3">
-                  {presets.map((preset) => {
-                    const isActive = state.startDate === preset.start && state.endDate === preset.end
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => handlePreset(preset)}
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                          isActive
-                            ? 'border-accent-primary bg-accent-primary text-white'
-                            : 'border-border-default text-text-secondary hover:border-accent-primary hover:text-accent-primary'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    )
-                  })}
-                </div>
-
                 {/* Month grid */}
                 <MonthRangePicker
                   startDate={state.startDate}

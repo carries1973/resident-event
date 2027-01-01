@@ -1,5 +1,7 @@
 import type { Building } from '@/lib/types/building'
-import type { Observance } from '@/lib/types/observance'
+import type { DatedObservance } from '@/lib/utils/observances'
+import { observanceDateNote } from '@/lib/utils/observances'
+import { getMonthName, todayISO } from '@/lib/utils/dates'
 
 interface PlannerPromptParams {
   building: Building
@@ -10,7 +12,8 @@ interface PlannerPromptParams {
   budgetTierOverride?: string
   includeObservances: boolean
   includeLocalContext: boolean
-  observances: Observance[]
+  /** Observances inside the date range, with their real dates for that year */
+  observances: DatedObservance[]
   /** Real local events fetched via web search, if available */
   localEventResults?: string
 }
@@ -57,17 +60,17 @@ export function buildEventPlannerPrompt(params: PlannerPromptParams): string {
 
   // Build conditional blocks
   const observanceBlock = includeObservances && observances.length > 0
-    ? `\nOBSERVANCES IN THIS PERIOD:\n${observances.map((o) => `- ${o.emoji} ${o.name} (${o.type})${o.day ? ` — ${o.month}/${o.day}` : ` — all of month ${o.month}`}`).join('\n')}\n`
+    ? `\nOBSERVANCES IN THIS PERIOD (dates are exact for this year and this province — use them as given):\n${observances.map((o) => `- ${o.emoji} ${o.name} (${o.type}) — ${o.date ? `${o.weekday}, ${o.date}` : `all of ${getMonthName(o.month)} ${o.year}`}${observanceDateNote(o) ? ` (${observanceDateNote(o)})` : ''}`).join('\n')}\n`
     : ''
 
   const nearbyVenuesBlock = nearbyVenuesList.length > 0
     ? `\nNEARBY VENUES / NEIGHBOURHOOD PACK (USER-PROVIDED, off-site options):\n${nearbyVenuesList.map((v) => `- ${v}`).join('\n')}\nUse these as optional venues or neighbourhood add-ons. Label as NEIGHBOURHOOD PACK in internal notes.\n`
-    : `\nNEARBY VENUES:\nNone provided. AI-infer 3-5 stable neighbourhood venues (public parks, community centres, libraries) near ${building.city}. Label each as AI-INFERRED in internal notes.\n`
+    : `\nNEARBY VENUES:\nNone provided. Do not name any specific off-site venue. Plan in-building events only, and leave "neighbourhoodAddOns" empty.\n`
 
   const localEventsBlock = includeLocalContext && localEventResults
     ? `\nVERIFIED LOCAL EVENTS (from web search for ${building.city}, ${building.province}):\n${localEventResults}\n\nLabel each with VERIFIED[source,date] in internal notes. You may suggest tying building events to these real local happenings where relevant.\n`
     : includeLocalContext
-      ? `\nLOCAL EVENTS:\nNo verified local event data available. Note in internal notes: "Limited verified local listings within 15 km."\n`
+      ? `\nLOCAL EVENTS:\nNo verified local event data is available. Do not name or describe any specific local event, festival or market, and return an empty "verifiedLocalEvents" array. Note in internal notes: "No verified local listings were supplied."\n`
       : ''
 
   const themesBlock = themes && themes.length > 0
@@ -85,6 +88,7 @@ CONTEXT
 - Property Type: ${building.propertyType} [USER-PROVIDED]
 - Unit Count: ${building.unitCount ?? 'Unknown'} [${building.unitCount ? 'USER-PROVIDED' : 'UNKNOWN'}]
 - Timeframe: ${startDate} to ${endDate} [USER-PROVIDED]
+- Today's Date: ${todayISO()} (do not schedule anything before this date)
 - Resident Mix: ${residentMixValue} [${residentMixLabel}]${building.secondaryResidentGroup ? `\n  Secondary: ${building.secondaryResidentGroup} [USER-PROVIDED]` : ''}
 - Available Amenities: ${amenitiesValue} [${amenitiesLabel}]
 - Brand Tone: ${(building.brandTones ?? []).length > 0 ? (building.brandTones ?? []).join(', ') + ' [USER-PROVIDED]' : 'Professional and welcoming [AI-INFERRED]'}
@@ -94,7 +98,7 @@ ${(building.preferredEventDays ?? []).length > 0 ? `- Preferred Event Days: ${(b
 ${building.staffCapacity ? `- Staff Capacity: ${building.staffCapacity} [USER-PROVIDED]` : ''}
 ${building.noiseRestrictions ? `- Noise Restrictions: ${building.noiseRestrictions} [USER-PROVIDED]` : ''}
 ${building.accessibilityNotes ? `- Building Accessibility: ${building.accessibilityNotes} [USER-PROVIDED]` : ''}
-${nearbyVenuesBlock}${localEventsBlock}${observanceBlock}${themesBlock}
+${nearbyVenuesBlock}${localEventsBlock}${observanceBlock}${themesBlock}${buildWeekdayReference(startDate, endDate)}
 ═══════════════════════════════════════════════════════════════
 EVENT GENERATION RULES
 ═══════════════════════════════════════════════════════════════
@@ -119,6 +123,7 @@ EVENT QUALITY RULES:
 6. Include a weather/backup plan appropriate for ${building.city}
 7. Be accessible and inclusive
 8. Use Canadian English spelling and date formatting (Month D, YYYY)
+   - Take every day of the week from the WEEKDAY REFERENCE above. Never work out a weekday yourself.
 9. Include a measurement plan for each event
 ${(building.wordsToUse ?? []).length > 0 ? `10. Use these words/phrases in copy: ${(building.wordsToUse ?? []).join(', ')}` : ''}
 ${(building.wordsToAvoid ?? []).length > 0 ? `11. Avoid these words/phrases: ${(building.wordsToAvoid ?? []).join(', ')}` : ''}
@@ -152,8 +157,8 @@ Return a single JSON object with the following top-level keys:
   ],
   "calendarContext": {
     "observancesInPeriod": ["string — relevant holidays/observances with dates"],
-    "neighbourhoodAddOns": ["string — nearby parks, libraries, rec centres with brief context"],
-    "verifiedLocalEvents": ["string — real local events with name, date, venue if available"]
+    "neighbourhoodAddOns": ["string — only venues from the NEARBY VENUES list above; empty array if none were provided"],
+    "verifiedLocalEvents": ["string — only events from the VERIFIED LOCAL EVENTS list above; empty array if none were provided"]
   },
   "internalNotes": {
     "intakeSummary": "string — brief summary of building context and planning parameters",
@@ -184,7 +189,8 @@ Before generating your response, verify:
 - All venue suggestions use ONLY listed amenities or nearby venues
 - Local context and neighbourhood info included where available
 - At least ${eventCount} fully scoped events with all required fields
-- Calendar context includes observances and local events
+- Calendar context lists only the observances, venues and local events supplied above, with nothing added from memory
+- Every event date falls inside the timeframe, and any weekday mentioned matches the WEEKDAY REFERENCE
 - Budget estimates and weather fallback plans present for each event
 - All facts labeled (USER-PROVIDED, AI-INFERRED, VERIFIED, UNKNOWN)
 - No internal-only data appears in resident-facing descriptions
@@ -193,6 +199,35 @@ Before generating your response, verify:
 If any item is incomplete, include a "preflightWarnings" array in the output noting what is missing.
 
 Return valid JSON only. No markdown fences, no explanation — just the JSON object.`
+}
+
+/**
+ * A compact calendar for the planning window, so the AI never has to work out
+ * a day of the week itself (a common source of wrong dates).
+ */
+export function buildWeekdayReference(startDate: string, endDate: string): string {
+  const start = new Date(startDate + 'T00:00:00')
+  const end = new Date(endDate + 'T00:00:00')
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) return ''
+
+  const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const lines: string[] = []
+  const cursor = new Date(start.getFullYear(), start.getMonth(), 1)
+  // Cap at 13 months to keep the prompt short
+  while (cursor <= end && lines.length < 13) {
+    const year = cursor.getFullYear()
+    const month = cursor.getMonth()
+    const daysInMonth = new Date(year, month + 1, 0).getDate()
+    const saturdays: number[] = []
+    for (let day = 1; day <= daysInMonth; day++) {
+      if (new Date(year, month, day).getDay() === 6) saturdays.push(day)
+    }
+    lines.push(
+      `- ${getMonthName(month + 1)} ${year}: the 1st is a ${WEEKDAYS[cursor.getDay()]}; Saturdays fall on ${saturdays.join(', ')}`,
+    )
+    cursor.setMonth(month + 1)
+  }
+  return `\nWEEKDAY REFERENCE (exact):\n${lines.join('\n')}\n`
 }
 
 /**

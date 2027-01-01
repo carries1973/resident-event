@@ -13,6 +13,7 @@ import { generateAI, AiError } from '@/lib/ai/client'
 import { parseAiResponse, aiDayOfChecklistSchema } from '@/lib/ai/schemas'
 import type { AiDayOfChecklist } from '@/lib/ai/schemas'
 import { AiDisclaimer } from '@/components/common/AiDisclaimer'
+import { formatDateWithWeekday } from '@/lib/utils/dates'
 
 type Phase = 'setup' | 'during' | 'teardown'
 
@@ -79,7 +80,7 @@ function buildDayOfPrompt(event: Event, buildingName: string): { system: string;
 Event: ${event.name}
 Building: ${buildingName}
 Category: ${event.category || 'Community Event'}
-Date: ${event.date || 'TBD'}
+Date: ${event.date ? `${formatDateWithWeekday(event.date)} (${event.date})` : 'TBD'}
 ${event.startTime ? `Start: ${event.startTime}` : ''}
 ${event.endTime ? `End: ${event.endTime}` : ''}
 Location: ${event.location || 'TBD'}
@@ -101,6 +102,8 @@ Guidelines:
 - During: 6–10 items with timestamps covering key moments (welcome, engagement, mid-event check, photo, feedback forms, near-end wrap)
 - Teardown: 4–6 items covering cleanup, lost & found, thank-yous, storage
 - Be specific to the event type and location
+- Use only the staffing and supplies listed above. Do not add equipment, vendors or activities that are not mentioned
+- Every dueTime must fall between setup start and one hour after the event ends
 - Use Canadian English
 
 Return ONLY the JSON object.`

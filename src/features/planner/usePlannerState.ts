@@ -8,6 +8,7 @@
 
 import { useReducer } from 'react'
 import type { AiGeneratedEvent, AiCalendarContext, AiInternalNotes, AiPreflightCheck } from '@/lib/ai/schemas'
+import { toISODate } from '@/lib/utils/dates'
 
 export type PlannerStep = 'intake' | 'options' | 'generating' | 'results' | 'error'
 
@@ -64,8 +65,8 @@ function getDefaultDateRange(): { startDate: string; endDate: string } {
   const start = new Date(now.getFullYear(), now.getMonth() + 1, 1)
   const end = new Date(now.getFullYear(), now.getMonth() + 2, 0)
   return {
-    startDate: start.toISOString().slice(0, 10),
-    endDate: end.toISOString().slice(0, 10),
+    startDate: toISODate(start),
+    endDate: toISODate(end),
   }
 }
 
