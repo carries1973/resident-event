@@ -1,427 +1,388 @@
-import { useEffect, useRef, useState, useMemo } from 'react'
-import html2canvas from 'html2canvas'
-import { jsPDF } from 'jspdf'
-import { Download, Image, CalendarHeart } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { useBuildingStore } from '@/lib/store/buildingStore'
-import { formatDate, formatTime } from '@/lib/utils/dates'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download, FileImage, Loader2, QrCode, RotateCcw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
-import type { Event } from '@/lib/types/event'
-import { DEFAULT_OBSERVANCES } from '@/lib/data/observances'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { Switch } from '@/components/ui/switch'
+import { useBuildingStore } from '@/lib/store/buildingStore'
+import { useEventStore } from '@/lib/store/eventStore'
+import { formatDate, formatTime } from '@/lib/utils/dates'
+import { cn } from '@/lib/utils'
+import { eventRsvpUrl } from '@/lib/utils/marketing'
+import type { Event, EventPosterSettings } from '@/lib/types/event'
+import {
+  POSTER_TEMPLATES,
+  getPosterTemplateById,
+  suggestPosterTemplate,
+  type PosterTemplate,
+} from '@/lib/data/posterTemplates'
+import {
+  POSTER_FORMATS,
+  downloadPosterPdf,
+  downloadPosterPng,
+  renderPoster,
+  type PosterContent,
+  type PosterFormatKey,
+} from '@/lib/poster/engine'
+import { TemplateThumb } from './TemplateThumb'
+
+type TextKey = keyof NonNullable<EventPosterSettings['text']>
+
+const FIELDS: { key: TextKey; label: string; multiline?: boolean; optional?: boolean; hint?: string }[] = [
+  { key: 'name', label: 'Event name' },
+  { key: 'headline', label: 'Headline', optional: true, hint: 'Short line above the event name' },
+  { key: 'dateTime', label: 'Date and time' },
+  { key: 'location', label: 'Location', optional: true },
+  { key: 'details', label: 'Details', multiline: true, optional: true, hint: 'Up to four lines. Left off the square size.' },
+  { key: 'cta', label: 'Call to action' },
+]
+
+const FORMAT_ORDER: PosterFormatKey[] = ['poster', 'square', 'story', 'email', 'screen']
 
 interface EventPosterTabProps {
   event: Event
 }
 
+function defaultDateTime(event: Event): string {
+  const parts: string[] = []
+  if (event.date) parts.push(formatDate(event.date))
+  if (event.startTime) {
+    const start = formatTime(event.startTime)
+    parts.push(event.endTime ? `${start} – ${formatTime(event.endTime)}` : start)
+  }
+  return parts.join('  ·  ')
+}
+
 /**
- * Poster tab — preview-based poster layout with inline editable text fields
- * and PNG/PDF export. NOT a full WYSIWYG editor.
- *
- * Uses the building's brand colour and logo for branded output.
+ * Poster tab: pick a template, adjust the text, and download every size.
+ * All rendering goes through the shared poster engine, and choices are saved
+ * on the event.
  */
 export function EventPosterTab({ event }: EventPosterTabProps) {
-  const posterRef = useRef<HTMLDivElement>(null)
   const building = useBuildingStore((s) => s.getBuildingById(event.buildingId))
-  const brandColor = building?.brandColor ?? '#3B7BF4'
+  const updateEvent = useEventStore((s) => s.updateEvent)
 
-  // Local state for editable text overrides (does not mutate the event)
-  const [editingField, setEditingField] = useState<string | null>(null)
-  const [overrides, setOverrides] = useState<Record<string, string>>({})
-  const [exporting, setExporting] = useState(false)
-  const [showObservance, setShowObservance] = useState(true)
+  const [format, setFormat] = useState<PosterFormatKey>('poster')
+  const [rendering, setRendering] = useState(true)
+  const [busy, setBusy] = useState<'pdf' | 'png' | null>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
 
-  // Find an observance that falls on the SAME day as the event.
-  // We only badge the poster when there's a clear, same-day connection —
-  // showing a "nearby" observance (e.g. International Women's Day on a March 9
-  // trivia night) creates confusing, misleading poster content.
-  const nearbyObservance = useMemo(() => {
-    if (!event.date) return null
-    const d = new Date(event.date + 'T00:00:00')
-    const month = d.getMonth() + 1 // 1-based
-    const day = d.getDate()
+  const settings = event.poster
+  const suggested = useMemo(
+    () => suggestPosterTemplate(event),
+    // Only the fields used for matching
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [event.name, event.category, event.description, event.tags],
+  )
+  const template: PosterTemplate =
+    (settings?.templateId && getPosterTemplateById(settings.templateId)) || suggested
 
-    // Only match observances on the exact same day, not "nearby" days
-    return DEFAULT_OBSERVANCES.find((obs) => {
-      if (!obs.enabled) return false
-      if (obs.type === 'theme') return false // themes are internal, not resident-facing
-      if (obs.month !== month) return false
-      if (obs.day === undefined) return false // skip month-long observances (too broad)
-      return obs.day === day
-    }) ?? null
-  }, [event.date])
+  const defaults: Record<TextKey, string> = useMemo(
+    () => ({
+      name: event.name,
+      headline: event.marketing?.posterCopy?.hook ?? '',
+      dateTime: defaultDateTime(event),
+      location: event.location ?? '',
+      details: event.marketing?.posterCopy?.supportingText ?? event.description ?? '',
+      cta: event.marketing?.posterCopy?.cta ?? 'Join Us',
+    }),
+    [event],
+  )
 
-  // Resolved display values (overrides take precedence)
-  const displayName = overrides.name ?? event.name
-  const displayDateTime = overrides.dateTime ?? formatPosterDateTime(event)
-  const displayLocation = overrides.location ?? event.location
-  const displayCTA =
-    overrides.cta ?? event.marketing?.posterCopy?.cta ?? 'Join Us!'
+  const value = (key: TextKey): string => settings?.text?.[key] ?? defaults[key]
 
-  function formatPosterDateTime(ev: Event): string {
-    const parts: string[] = []
-    if (ev.date) parts.push(formatDate(ev.date))
-    if (ev.startTime) {
-      const time = formatTime(ev.startTime)
-      if (ev.endTime) {
-        parts.push(`${time} – ${formatTime(ev.endTime)}`)
-      } else {
-        parts.push(time)
-      }
-    }
-    return parts.join(' | ')
+  const showQr = settings?.showQr ?? true
+  const showLogo = settings?.showLogo ?? true
+  const rsvpUrl = eventRsvpUrl(event) ?? ''
+
+  const content: PosterContent = {
+    name: value('name') || event.name,
+    headline: value('headline'),
+    dateTime: value('dateTime'),
+    location: value('location'),
+    details: value('details'),
+    cta: value('cta'),
+    buildingName: building?.name,
+    brandColor: building?.brandColor ?? '#8F1D23',
+    logoDataUrl: showLogo ? building?.logoUrl : undefined,
+    qrUrl: showQr ? rsvpUrl : '',
+  }
+  const contentKey = JSON.stringify(content)
+
+  /** Latest saved settings, read from the store so quick successive edits never overwrite each other. */
+  function currentPoster(): EventPosterSettings {
+    return useEventStore.getState().events.find((e) => e.id === event.id)?.poster ?? {}
   }
 
-  function handleFieldClick(field: string) {
-    setEditingField(field)
+  function savePoster(patch: Partial<EventPosterSettings>) {
+    updateEvent(event.id, { poster: { ...currentPoster(), ...patch } })
   }
 
-  function handleFieldBlur(field: string, value: string) {
-    setOverrides((prev) => ({ ...prev, [field]: value }))
-    setEditingField(null)
+  function setText(key: TextKey, next: string) {
+    savePoster({ text: { ...currentPoster().text, [key]: next } })
   }
 
-  function handleFieldKeyDown(
-    e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
-    field: string,
-    value: string,
-  ) {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      handleFieldBlur(field, value)
-    }
-    if (e.key === 'Escape') {
-      setEditingField(null)
-    }
+  function resetText(key: TextKey) {
+    const text = { ...currentPoster().text }
+    delete text[key]
+    savePoster({ text })
   }
 
-  async function captureCanvas(): Promise<HTMLCanvasElement | null> {
-    if (!posterRef.current) return null
-
-    // Close any active inline editing field before capturing — active inputs
-    // can cause html2canvas to render incorrectly or throw
-    setEditingField(null)
-
-    // Brief delay to let the DOM settle after closing the editing field
-    await new Promise((resolve) => setTimeout(resolve, 80))
-
-    try {
-      const canvas = await html2canvas(posterRef.current, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: true,
-        backgroundColor: '#FFFFFF',
-        logging: false,
-      })
-      return canvas
-    } catch (err) {
-      console.error('[PosterExport] html2canvas failed:', err)
-      toast.error(
-        'Could not capture the poster. Try scrolling the poster into full view and exporting again.',
-        { duration: 6000 }
-      )
-      return null
-    }
-  }
-
-  async function handleExportPNG() {
-    setExporting(true)
-    try {
-      const canvas = await captureCanvas()
-      if (!canvas) return
-
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          toast.error('Failed to generate PNG.')
-          return
+  // Re-render the preview shortly after anything changes
+  useEffect(() => {
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      setRendering(true)
+      try {
+        const canvas = await renderPoster({ template, content: JSON.parse(contentKey), format })
+        if (cancelled || !previewRef.current) return
+        canvas.style.width = '100%'
+        canvas.style.height = 'auto'
+        canvas.style.display = 'block'
+        canvas.setAttribute('role', 'img')
+        canvas.setAttribute('aria-label', `Poster preview for ${event.name}`)
+        previewRef.current.replaceChildren(canvas)
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : 'Could not draw the poster preview.')
         }
-        const url = URL.createObjectURL(blob)
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = `${event.name.replace(/[^a-zA-Z0-9\s-]/g, '').replace(/\s+/g, '-')}-Poster.png`
-        anchor.style.display = 'none'
-        document.body.appendChild(anchor)
-        anchor.click()
-        document.body.removeChild(anchor)
-        URL.revokeObjectURL(url)
-        toast.success('Poster exported as PNG')
-      }, 'image/png')
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  async function handleExportPDF() {
-    setExporting(true)
-    try {
-      const canvas = await captureCanvas()
-      if (!canvas) return
-
-      const imgData = canvas.toDataURL('image/png')
-      // Poster is portrait — use a standard letter page
-      const pdf = new jsPDF({ orientation: 'portrait', unit: 'in', format: 'letter' })
-      const pageWidth = pdf.internal.pageSize.getWidth()
-      const pageHeight = pdf.internal.pageSize.getHeight()
-
-      // Scale image to fit page with margins
-      const margin = 0.5
-      const availableWidth = pageWidth - margin * 2
-      const availableHeight = pageHeight - margin * 2
-      const imgAspect = canvas.width / canvas.height
-      const pageAspect = availableWidth / availableHeight
-
-      let imgWidth: number
-      let imgHeight: number
-      if (imgAspect > pageAspect) {
-        imgWidth = availableWidth
-        imgHeight = availableWidth / imgAspect
-      } else {
-        imgHeight = availableHeight
-        imgWidth = availableHeight * imgAspect
+      } finally {
+        if (!cancelled) setRendering(false)
       }
+    }, 180)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [template, contentKey, format, event.name])
 
-      const x = margin + (availableWidth - imgWidth) / 2
-      const y = margin + (availableHeight - imgHeight) / 2
-
-      pdf.addImage(imgData, 'PNG', x, y, imgWidth, imgHeight)
-      pdf.save(
-        `${event.name.replace(/[^a-zA-Z0-9\s-]/g, '').replace(/\s+/g, '-')}-Poster.pdf`,
-      )
-      toast.success('Poster exported as PDF')
-    } catch {
-      toast.error('Failed to export PDF. Please try again.')
+  async function handlePdf() {
+    setBusy('pdf')
+    try {
+      await downloadPosterPdf({ template, content }, event.name)
+      toast.success('Print PDF downloaded')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not create the PDF.')
     } finally {
-      setExporting(false)
+      setBusy(null)
     }
   }
+
+  async function handlePng() {
+    setBusy('png')
+    try {
+      await downloadPosterPng({ template, content, format }, event.name)
+      toast.success(`${POSTER_FORMATS[format].label} image downloaded`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not create the image.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const fmt = POSTER_FORMATS[format]
+  const hasEdits = !!settings?.text && Object.keys(settings.text).length > 0
 
   return (
-    <div className="space-y-6">
-      {/* Export buttons */}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleExportPNG}
-          disabled={exporting}
-        >
-          <Image className="mr-1.5 h-4 w-4" />
-          Export as PNG
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleExportPDF}
-          disabled={exporting}
-        >
-          <Download className="mr-1.5 h-4 w-4" />
-          Export as PDF
-        </Button>
-        {nearbyObservance && (
-          <button
-            onClick={() => setShowObservance((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              showObservance
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border-default text-text-muted hover:text-text-primary'
-            }`}
-          >
-            <CalendarHeart className="h-3.5 w-3.5" />
-            {nearbyObservance.emoji} {nearbyObservance.name}
-            <span className="ml-1 opacity-60">{showObservance ? '✓' : '+'}</span>
-          </button>
-        )}
-        {exporting && (
-          <span className="text-sm text-text-muted">Generating export...</span>
-        )}
-      </div>
-
-      <p className="text-sm text-text-muted">
-        Click any text field on the poster to edit it. Changes are for this
-        preview only and will not modify the event.
-      </p>
-
-      {/* Poster preview */}
-      <div className="flex justify-center">
-        <div
-          ref={posterRef}
-          className="w-full max-w-[400px] bg-white rounded-lg shadow-lg overflow-hidden"
-          style={{ aspectRatio: '2 / 3' }}
-        >
-          {/* Brand colour accent bar */}
-          <div className="h-3" style={{ backgroundColor: brandColor }} />
-
-          <div className="flex flex-col items-center justify-between h-[calc(100%-12px)] px-6 py-6">
-            {/* Top section: logo + event name */}
-            <div className="flex flex-col items-center gap-4 w-full">
-              {/* Building logo */}
-              {building?.logoUrl ? (
-                <img
-                  src={building.logoUrl}
-                  alt={`${building.name} logo`}
-                  className="h-16 w-auto object-contain"
-                />
-              ) : (
-                <div
-                  className="h-16 w-16 rounded-full flex items-center justify-center text-white font-bold text-xl"
-                  style={{ backgroundColor: brandColor }}
-                >
-                  {building?.name?.charAt(0) ?? 'B'}
-                </div>
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
+      {/* ── Preview ── */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Poster size">
+          {FORMAT_ORDER.map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={format === key}
+              onClick={() => setFormat(key)}
+              className={cn(
+                'rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                format === key
+                  ? 'border-accent-primary bg-accent-primary/10 text-accent-primary'
+                  : 'border-border-default text-text-muted hover:text-text-primary',
               )}
+            >
+              {POSTER_FORMATS[key].label}
+            </button>
+          ))}
+        </div>
 
-              {/* Event name — editable */}
-              <EditableField
-                value={displayName}
-                field="name"
-                editing={editingField === 'name'}
-                onFieldClick={handleFieldClick}
-                onFieldBlur={handleFieldBlur}
-                onFieldKeyDown={handleFieldKeyDown}
-                className="text-2xl font-bold text-center leading-tight"
-                style={{ color: brandColor }}
-              />
+        <div className="relative overflow-hidden rounded-xl border border-border-default bg-surface shadow-elevated">
+          <div
+            ref={previewRef}
+            style={{ aspectRatio: `${fmt.w} / ${fmt.h}` }}
+            className="w-full"
+          />
+          {rendering && (
+            <div className="absolute right-2 top-2 rounded-full bg-black/55 p-1.5 text-white">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             </div>
+          )}
+        </div>
 
-            {/* Middle section: details */}
-            <div className="flex flex-col items-center gap-3 w-full">
-              {/* Date & Time — editable */}
-              <EditableField
-                value={displayDateTime}
-                field="dateTime"
-                editing={editingField === 'dateTime'}
-                onFieldClick={handleFieldClick}
-                onFieldBlur={handleFieldBlur}
-                onFieldKeyDown={handleFieldKeyDown}
-                className="text-base font-medium text-gray-700 text-center"
-              />
+        <p className="text-xs text-text-muted">
+          {fmt.hint} · {fmt.w} × {fmt.h}
+        </p>
 
-              {/* Location — editable */}
-              <EditableField
-                value={displayLocation}
-                field="location"
-                editing={editingField === 'location'}
-                onFieldClick={handleFieldClick}
-                onFieldBlur={handleFieldBlur}
-                onFieldKeyDown={handleFieldKeyDown}
-                className="text-sm text-gray-600 text-center"
-              />
-
-              {/* Observance tie-in badge */}
-              {nearbyObservance && showObservance && (
-                <div className="flex items-center justify-center gap-1.5 rounded-full border border-dashed border-gray-300 px-3 py-1">
-                  <span className="text-sm">{nearbyObservance.emoji}</span>
-                  <span className="text-xs text-gray-500">{nearbyObservance.name}</span>
-                </div>
-              )}
-
-              {/* Description (short, non-editable) */}
-              {event.description && (
-                <p className="text-xs text-gray-500 text-center max-w-[280px] line-clamp-3 mt-1">
-                  {event.description}
-                </p>
-              )}
-            </div>
-
-            {/* Bottom section: CTA + QR + building name */}
-            <div className="flex flex-col items-center gap-4 w-full">
-              {/* CTA — editable */}
-              <EditableField
-                value={displayCTA}
-                field="cta"
-                editing={editingField === 'cta'}
-                onFieldClick={handleFieldClick}
-                onFieldBlur={handleFieldBlur}
-                onFieldKeyDown={handleFieldKeyDown}
-                className="text-lg font-bold text-center"
-                style={{ color: brandColor }}
-              />
-
-              {/* QR code placeholder */}
-              <div className="w-20 h-20 border-2 border-dashed border-gray-300 rounded-lg flex items-center justify-center">
-                <span className="text-[10px] text-gray-400 text-center leading-tight">
-                  QR Code
-                </span>
-              </div>
-
-              {/* Building name */}
-              <p className="text-xs text-gray-400 text-center">
-                {building?.name ?? 'Your Building'}
-              </p>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={handlePdf} disabled={busy !== null}>
+            {busy === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Print PDF (letter)
+          </Button>
+          <Button size="sm" variant="outline" onClick={handlePng} disabled={busy !== null}>
+            {busy === 'png' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}
+            Download {fmt.label.toLowerCase()} PNG
+          </Button>
         </div>
       </div>
-    </div>
-  )
-}
 
-/* ---------- Editable field sub-component ---------- */
+      {/* ── Controls ── */}
+      <div className="space-y-6">
+        {/* Template */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-text-primary">Template</h3>
+            {settings?.templateId && settings.templateId !== suggested.id && (
+              <button
+                type="button"
+                onClick={() => savePoster({ templateId: undefined })}
+                className="flex items-center gap-1 text-xs text-accent-primary hover:underline"
+              >
+                <Sparkles className="h-3 w-3" />
+                Use suggested ({suggested.name})
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-2 sm:grid-cols-5 xl:grid-cols-6">
+            {POSTER_TEMPLATES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => savePoster({ templateId: t.id })}
+                aria-pressed={t.id === template.id}
+                title={t.description}
+                className={cn(
+                  'group overflow-hidden rounded-lg border text-left transition-all',
+                  t.id === template.id
+                    ? 'border-accent-primary ring-2 ring-accent-primary/40'
+                    : 'border-border-default hover:border-accent-primary/50',
+                )}
+              >
+                <TemplateThumb template={t} brandColor={content.brandColor} />
+                <span className="block truncate px-1.5 py-1 text-[11px] font-medium text-text-secondary">
+                  {t.name}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
 
-interface EditableFieldProps {
-  value: string
-  field: string
-  editing: boolean
-  onFieldClick: (field: string) => void
-  onFieldBlur: (field: string, value: string) => void
-  onFieldKeyDown: (
-    e: React.KeyboardEvent<HTMLInputElement>,
-    field: string,
-    value: string,
-  ) => void
-  className?: string
-  style?: React.CSSProperties
-}
+        {/* Text */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-text-primary">Poster text</h3>
+            {hasEdits && (
+              <button
+                type="button"
+                onClick={() => savePoster({ text: {} })}
+                className="flex items-center gap-1 text-xs text-text-muted hover:text-text-primary"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset all text
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-text-muted">
+            Text shrinks to fit the template. Changes here are saved with the poster and do not
+            change the event itself.
+          </p>
 
-function EditableField({
-  value,
-  field,
-  editing,
-  onFieldClick,
-  onFieldBlur,
-  onFieldKeyDown,
-  className = '',
-  style,
-}: EditableFieldProps) {
-  const [localValue, setLocalValue] = useState(value)
+          <div className="space-y-3">
+            {FIELDS.map((field) => {
+              const id = `poster-${field.key}`
+              const edited = settings?.text?.[field.key] !== undefined
+              return (
+                <div key={field.key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor={id} className="text-xs font-medium text-text-secondary">
+                      {field.label}
+                      {field.optional && <span className="ml-1 font-normal text-text-muted">(optional)</span>}
+                    </label>
+                    {edited && (
+                      <button
+                        type="button"
+                        onClick={() => resetText(field.key)}
+                        className="text-[11px] text-text-muted underline underline-offset-2 hover:text-text-primary"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                  {field.multiline ? (
+                    <Textarea
+                      id={id}
+                      rows={3}
+                      value={value(field.key)}
+                      onChange={(e) => setText(field.key, e.target.value)}
+                    />
+                  ) : (
+                    <Input
+                      id={id}
+                      value={value(field.key)}
+                      onChange={(e) => setText(field.key, e.target.value)}
+                    />
+                  )}
+                  {field.hint && <p className="text-[11px] text-text-muted">{field.hint}</p>}
+                </div>
+              )
+            })}
+          </div>
+        </section>
 
-  // Sync local value when the source value changes (e.g., from overrides)
-  useEffect(() => {
-    if (!editing && localValue !== value) {
-      setLocalValue(value)
-    }
-  }, [value, editing]) // eslint-disable-line react-hooks/exhaustive-deps
+        {/* Options */}
+        <section className="space-y-3 rounded-xl border border-border-default bg-surface p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="flex items-center gap-1.5 text-sm font-medium text-text-primary">
+                <QrCode className="h-4 w-4" />
+                RSVP QR code
+              </p>
+              <p className="mt-0.5 text-xs text-text-muted">
+                {event.rsvpEnabled
+                  ? 'A scannable code that opens this event’s RSVP page.'
+                  : 'Turn on RSVP for this event to add a scannable code.'}
+              </p>
+            </div>
+            {event.rsvpEnabled ? (
+              <Switch
+                checked={showQr}
+                onCheckedChange={(checked) => savePoster({ showQr: checked })}
+                aria-label="Show RSVP QR code"
+              />
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => updateEvent(event.id, { rsvpEnabled: true })}
+              >
+                Turn on RSVP
+              </Button>
+            )}
+          </div>
 
-  if (editing) {
-    return (
-      <input
-        type="text"
-        value={localValue}
-        onChange={(e) => setLocalValue(e.target.value)}
-        onBlur={() => onFieldBlur(field, localValue)}
-        onKeyDown={(e) => onFieldKeyDown(e, field, localValue)}
-        autoFocus
-        className={`bg-blue-50 border border-blue-300 rounded px-2 py-1 outline-none w-full ${className}`}
-        style={style}
-      />
-    )
-  }
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onFieldClick(field)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onFieldClick(field)
-        }
-      }}
-      className={`cursor-pointer hover:bg-blue-50/50 rounded px-2 py-1 transition-colors ${className}`}
-      style={style}
-      title="Click to edit"
-    >
-      {value || '(Click to edit)'}
+          {building?.logoUrl && (
+            <div className="flex items-center justify-between gap-4 border-t border-border-default pt-3">
+              <p className="text-sm font-medium text-text-primary">Building logo</p>
+              <Switch
+                checked={showLogo}
+                onCheckedChange={(checked) => savePoster({ showLogo: checked })}
+                aria-label="Show building logo"
+              />
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   )
 }

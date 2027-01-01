@@ -16,6 +16,15 @@ export interface EventCloseout {
   completedAt: ISODateTime
 }
 
+/** Saved poster choices for an event, so the poster is the same on every visit. */
+export interface EventPosterSettings {
+  templateId?: string
+  /** Text the user has changed on the poster. Missing keys use the event's own values. */
+  text?: Partial<Record<'name' | 'headline' | 'dateTime' | 'location' | 'details' | 'cta', string>>
+  showQr?: boolean
+  showLogo?: boolean
+}
+
 export interface MarketingDesignSpec {
   format: string                  // e.g., "Instagram Post", "Email Header", "Flyer 8.5x11"
   dimensions: string              // e.g., "1080x1080px", "600x200px"
@@ -103,6 +112,7 @@ export interface Event {
 
   // Marketing
   marketing?: EventMarketing
+  poster?: EventPosterSettings
 
   // RSVP
   rsvpEnabled: boolean

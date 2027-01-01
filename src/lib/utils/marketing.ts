@@ -2,6 +2,15 @@ import { formatDate, formatTime } from './dates'
 import type { Event } from '../types/event'
 
 /**
+ * The public RSVP page for an event, or null when RSVP is off.
+ * This is the same link the RSVP tab and the poster's QR code use.
+ */
+export function eventRsvpUrl(event: Pick<Event, 'id' | 'rsvpEnabled'>): string | null {
+  if (!event.rsvpEnabled || typeof window === 'undefined') return null
+  return `${window.location.origin}/rsvp/${event.id}`
+}
+
+/**
  * Replace any placeholder tokens the AI may have left in marketing copy with
  * real values from the event and building.
  *
@@ -15,7 +24,8 @@ import type { Event } from '../types/event'
  *   {DATE}           → formatted event date (e.g. "March 9, 2026")
  *   {TIME}           → formatted time range (e.g. "6:00 PM – 8:00 PM")
  *   {RESIDENT_NAME}  → "Neighbour" (generic friendly fallback)
- *   {RSVP_LINK}      → human-readable placeholder note
+ *   {RSVP_LINK}      → the event's real RSVP link when RSVP is on;
+ *                      otherwise a note asking for a link to be added
  *   {QR_CODE}        → human-readable placeholder note
  *   {BUILDING_LOGO}  → human-readable placeholder note
  */
@@ -32,12 +42,12 @@ export function fillPlaceholders(
         : 'TBD'
 
   return text
+    .replace(/\{RSVP_LINK\}/gi, eventRsvpUrl(event) ?? '[RSVP link — turn on RSVP for this event]')
     .replace(/\{BUILDING_NAME\}/gi, buildingName)
     .replace(/\{EVENT_NAME\}/gi, event.name)
     .replace(/\{DATE\}/gi, event.date ? formatDate(event.date) : 'TBD')
     .replace(/\{TIME\}/gi, timeStr)
     .replace(/\{RESIDENT_NAME\}/gi, 'Neighbour')
-    .replace(/\{RSVP_LINK\}/gi, '[RSVP link — insert your link here]')
     .replace(/\{QR_CODE\}/gi, '[QR code]')
     .replace(/\{BUILDING_LOGO\}/gi, '[building logo]')
 }
